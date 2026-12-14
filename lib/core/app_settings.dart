@@ -1,0 +1,391 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class AppSettings extends ChangeNotifier {
+  late SharedPreferences _prefs;
+
+  // 身份与外观
+  String userRole = "tong";
+  bool isRoleLocked = false;
+  String themeMode = "auto";
+  bool autoCheckUpdate = true;
+
+  // 首页看板与纪念日/语录设置
+  bool showTipsBanner = true;
+  bool enableMilestone = false;
+  String milestoneTitle = "重要日子";
+  DateTime? milestoneDate;
+  String badgeTitle = "同行伙伴";
+  List<String> enabledTipCategories = ['encouragement', 'partner'];
+  List<String> customTips = [];
+
+  // 番茄钟基础与进阶设置
+  int pomodoroFocusMins = 25;
+  int pomodoroRestMins = 5;
+  int totalFocusMinutes = 0;
+  int todayFocusCount = 0;
+  String todayFocusDate = "";
+  String keepScreenOnMode = "fullscreen"; // "fullscreen" | "running" | "system"
+  bool flipToFocus = true;
+  bool autoStartRest = false;
+  bool autoStartNextFocus = false;
+  bool pomodoroSound = true;
+  bool pomodoroVibrate = true;
+  bool fullscreenAutoDark = false;
+
+  // 同步与通知设置
+  bool notifyPartnerTodoDone = true;
+  bool notifyPartnerScheduleChange = true;
+  bool dndEnabled = true;
+  int dndStartHour = 23;
+  int dndStartMinute = 0;
+  int dndEndHour = 7;
+  int dndEndMinute = 30;
+
+  // 待办与日程设置
+  int totalTodosDone = 0;
+  int _remindBeforeMinutes = 15;
+  int get remindBeforeMinutes => _remindBeforeMinutes;
+  bool autoCarryOverTodos = true;
+  int completedCleanupDays = 0; // 0: 不清理 | 7 | 30
+  int scheduleDefaultRemindMins = 15; // 0 | 10 | 15 | 30
+  int weekStartDay = 1; // 1: 周一 | 7: 周日
+
+  Map<String, dynamic> unlockedAchievements = {};
+
+  TimeOfDay get dndStart => TimeOfDay(hour: dndStartHour, minute: dndStartMinute);
+  TimeOfDay get dndEnd => TimeOfDay(hour: dndEndHour, minute: dndEndMinute);
+
+  /// 计算纪念日/重要日子累计天数（未开启或未选日期时返回 0）
+  int get milestoneDays {
+    if (!enableMilestone || milestoneDate == null) return 0;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = DateTime(
+      milestoneDate!.year,
+      milestoneDate!.month,
+      milestoneDate!.day,
+    );
+    final diff = today.difference(start).inDays + 1;
+    return diff < 1 ? 1 : diff;
+  }
+
+  /// 格式化纪念日日期（如 2026.01.01）
+  String get formattedMilestoneDate {
+    if (milestoneDate == null) return "未设置";
+    final y = milestoneDate!.year.toString().padLeft(4, '0');
+    final m = milestoneDate!.month.toString().padLeft(2, '0');
+    final d = milestoneDate!.day.toString().padLeft(2, '0');
+    return "$y.$m.$d";
+  }
+
+  /// 判断当前时刻是否处于夜间免打扰时段（支持跨午夜，如 23:00 - 07:30）
+  bool get isInDndPeriod {
+    if (!dndEnabled) return false;
+    final now = TimeOfDay.now();
+    final nowMins = now.hour * 60 + now.minute;
+    final startMins = dndStartHour * 60 + dndStartMinute;
+    final endMins = dndEndHour * 60 + dndEndMinute;
+    if (startMins == endMins) return false;
+    if (startMins < endMins) {
+      return nowMins >= startMins && nowMins < endMins;
+    } else {
+      return nowMins >= startMins || nowMins < endMins;
+    }
+  }
+
+  Future<void> init() async {
+    _prefs = await SharedPreferences.getInstance();
+    userRole = _prefs.getString("user_role") ?? "tong";
+    isRoleLocked = _prefs.getBool("is_role_locked") ?? false;
+    themeMode = _prefs.getString("theme_mode") ?? "auto";
+    autoCheckUpdate = _prefs.getBool("auto_check_update") ?? true;
+
+    // 读取看板与纪念日/语录配置
+    showTipsBanner = _prefs.getBool("aegis_show_tips_banner") ?? true;
+    enableMilestone = _prefs.getBool("aegis_enable_milestone") ?? false;
+    milestoneTitle = _prefs.getString("aegis_milestone_title") ?? "重要日子";
+    badgeTitle = _prefs.getString("aegis_badge_title") ?? "同行伙伴";
+    final savedDateStr = _prefs.getString("aegis_milestone_date");
+    if (savedDateStr != null && savedDateStr.isNotEmpty) {
+      milestoneDate = DateTime.tryParse(savedDateStr);
+    }
+    enabledTipCategories = _prefs.getStringList("aegis_tip_categories") ??
+        ['encouragement', 'partner'];
+    customTips = _prefs.getStringList("aegis_custom_tips") ?? [];
+
+    pomodoroFocusMins = _prefs.getInt("pomodoro_focus_mins") ?? 25;
+    pomodoroRestMins = _prefs.getInt("pomodoro_rest_mins") ?? 5;
+    totalFocusMinutes = _prefs.getInt("total_focus_minutes") ?? 0;
+    todayFocusCount = _prefs.getInt("today_focus_count") ?? 0;
+    todayFocusDate = _prefs.getString("today_focus_date") ?? "";
+    keepScreenOnMode = _prefs.getString("aegis_keep_screen_on") ?? "fullscreen";
+    flipToFocus = _prefs.getBool("aegis_flip_to_focus") ?? true;
+    autoStartRest = _prefs.getBool("aegis_auto_start_rest") ?? false;
+    autoStartNextFocus = _prefs.getBool("aegis_auto_start_next_focus") ?? false;
+    pomodoroSound = _prefs.getBool("aegis_pomodoro_sound") ?? true;
+    pomodoroVibrate = _prefs.getBool("aegis_pomodoro_vibrate") ?? true;
+    fullscreenAutoDark = _prefs.getBool("aegis_fullscreen_auto_dark") ?? false;
+
+    notifyPartnerTodoDone = _prefs.getBool("aegis_notify_partner_todo") ?? true;
+    notifyPartnerScheduleChange = _prefs.getBool("aegis_notify_partner_schedule") ?? true;
+    dndEnabled = _prefs.getBool("aegis_dnd_enabled") ?? true;
+    dndStartHour = _prefs.getInt("aegis_dnd_start_h") ?? 23;
+    dndStartMinute = _prefs.getInt("aegis_dnd_start_m") ?? 0;
+    dndEndHour = _prefs.getInt("aegis_dnd_end_h") ?? 7;
+    dndEndMinute = _prefs.getInt("aegis_dnd_end_m") ?? 30;
+
+    totalTodosDone = _prefs.getInt("total_todos_done") ?? 0;
+    _remindBeforeMinutes = _prefs.getInt("remind_before_minutes") ?? 15;
+    autoCarryOverTodos = _prefs.getBool("aegis_auto_carry_over_todos") ?? true;
+    completedCleanupDays = _prefs.getInt("aegis_completed_cleanup_days") ?? 0;
+    scheduleDefaultRemindMins = _prefs.getInt("aegis_schedule_default_remind") ?? 15;
+    weekStartDay = _prefs.getInt("aegis_week_start_day") ?? 1;
+
+    final rawAch = _prefs.getString("unlocked_achievements");
+    if (rawAch != null && rawAch.isNotEmpty) {
+      try {
+        unlockedAchievements = jsonDecode(rawAch);
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  // 看板与纪念日/语录配置写入
+  Future<void> setShowTipsBanner(bool v) async {
+    showTipsBanner = v;
+    await _prefs.setBool("aegis_show_tips_banner", v);
+    notifyListeners();
+  }
+
+  Future<void> setEnableMilestone(bool v) async {
+    enableMilestone = v;
+    await _prefs.setBool("aegis_enable_milestone", v);
+    notifyListeners();
+  }
+
+  Future<void> setMilestoneInfo({
+    String? title,
+    DateTime? date,
+    String? badge,
+  }) async {
+    if (title != null && title.trim().isNotEmpty) {
+      milestoneTitle = title.trim();
+      await _prefs.setString("aegis_milestone_title", milestoneTitle);
+    }
+    if (date != null) {
+      milestoneDate = DateTime(date.year, date.month, date.day);
+      await _prefs.setString("aegis_milestone_date", milestoneDate!.toIso8601String());
+    }
+    if (badge != null && badge.trim().isNotEmpty) {
+      badgeTitle = badge.trim();
+      await _prefs.setString("aegis_badge_title", badgeTitle);
+    }
+    notifyListeners();
+  }
+
+  Future<void> toggleTipCategory(String category, bool enabled) async {
+    final next = List<String>.from(enabledTipCategories);
+    if (enabled) {
+      if (!next.contains(category)) next.add(category);
+    } else {
+      next.remove(category);
+    }
+    enabledTipCategories = next;
+    await _prefs.setStringList("aegis_tip_categories", next);
+    notifyListeners();
+  }
+
+  Future<void> addCustomTip(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    customTips = [...customTips, clean];
+    await _prefs.setStringList("aegis_custom_tips", customTips);
+    notifyListeners();
+  }
+
+  Future<void> updateCustomTip(int index, String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty || index < 0 || index >= customTips.length) return;
+    final next = List<String>.from(customTips);
+    next[index] = clean;
+    customTips = next;
+    await _prefs.setStringList("aegis_custom_tips", next);
+    notifyListeners();
+  }
+
+  Future<void> removeCustomTip(int index) async {
+    if (index < 0 || index >= customTips.length) return;
+    final next = List<String>.from(customTips);
+    next.removeAt(index);
+    customTips = next;
+    await _prefs.setStringList("aegis_custom_tips", next);
+    notifyListeners();
+  }
+
+  Future<void> bindRole(String role) async {
+    userRole = role;
+    isRoleLocked = true;
+    await _prefs.setString("user_role", role);
+    await _prefs.setBool("is_role_locked", true);
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(String mode) async {
+    themeMode = mode;
+    await _prefs.setString("theme_mode", mode);
+    notifyListeners();
+  }
+
+  Future<void> setPomodoroDurations(int focus, int rest) async {
+    pomodoroFocusMins = focus;
+    pomodoroRestMins = rest;
+    await _prefs.setInt("pomodoro_focus_mins", focus);
+    await _prefs.setInt("pomodoro_rest_mins", rest);
+    notifyListeners();
+  }
+
+  Future<void> setKeepScreenOnMode(String mode) async {
+    keepScreenOnMode = mode;
+    await _prefs.setString("aegis_keep_screen_on", mode);
+    notifyListeners();
+  }
+
+  Future<void> setFlipToFocus(bool v) async {
+    flipToFocus = v;
+    await _prefs.setBool("aegis_flip_to_focus", v);
+    notifyListeners();
+  }
+
+  Future<void> setAutoStartRest(bool v) async {
+    autoStartRest = v;
+    await _prefs.setBool("aegis_auto_start_rest", v);
+    notifyListeners();
+  }
+
+  Future<void> setAutoStartNextFocus(bool v) async {
+    autoStartNextFocus = v;
+    await _prefs.setBool("aegis_auto_start_next_focus", v);
+    notifyListeners();
+  }
+
+  Future<void> setPomodoroSound(bool v) async {
+    pomodoroSound = v;
+    await _prefs.setBool("aegis_pomodoro_sound", v);
+    notifyListeners();
+  }
+
+  Future<void> setPomodoroVibrate(bool v) async {
+    pomodoroVibrate = v;
+    await _prefs.setBool("aegis_pomodoro_vibrate", v);
+    notifyListeners();
+  }
+
+  Future<void> setFullscreenAutoDark(bool v) async {
+    fullscreenAutoDark = v;
+    await _prefs.setBool("aegis_fullscreen_auto_dark", v);
+    notifyListeners();
+  }
+
+  Future<void> setNotifyPartnerTodoDone(bool v) async {
+    notifyPartnerTodoDone = v;
+    await _prefs.setBool("aegis_notify_partner_todo", v);
+    notifyListeners();
+  }
+
+  Future<void> setNotifyPartnerScheduleChange(bool v) async {
+    notifyPartnerScheduleChange = v;
+    await _prefs.setBool("aegis_notify_partner_schedule", v);
+    notifyListeners();
+  }
+
+  Future<void> setDndEnabled(bool v) async {
+    dndEnabled = v;
+    await _prefs.setBool("aegis_dnd_enabled", v);
+    notifyListeners();
+  }
+
+  Future<void> setDndTime({required bool isStart, required TimeOfDay time}) async {
+    if (isStart) {
+      dndStartHour = time.hour;
+      dndStartMinute = time.minute;
+      await _prefs.setInt("aegis_dnd_start_h", time.hour);
+      await _prefs.setInt("aegis_dnd_start_m", time.minute);
+    } else {
+      dndEndHour = time.hour;
+      dndEndMinute = time.minute;
+      await _prefs.setInt("aegis_dnd_end_h", time.hour);
+      await _prefs.setInt("aegis_dnd_end_m", time.minute);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setRemindBeforeMinutes(int minutes) async {
+    _remindBeforeMinutes = minutes;
+    notifyListeners();
+    await _prefs.setInt("remind_before_minutes", minutes);
+  }
+
+  Future<void> setAutoCarryOverTodos(bool v) async {
+    autoCarryOverTodos = v;
+    await _prefs.setBool("aegis_auto_carry_over_todos", v);
+    notifyListeners();
+  }
+
+  Future<void> setCompletedCleanupDays(int days) async {
+    completedCleanupDays = days;
+    await _prefs.setInt("aegis_completed_cleanup_days", days);
+    notifyListeners();
+  }
+
+  Future<void> setScheduleDefaultRemindMins(int mins) async {
+    scheduleDefaultRemindMins = mins;
+    await _prefs.setInt("aegis_schedule_default_remind", mins);
+    notifyListeners();
+  }
+
+  Future<void> setWeekStartDay(int day) async {
+    weekStartDay = day;
+    await _prefs.setInt("aegis_week_start_day", day);
+    notifyListeners();
+  }
+
+  Future<void> recordFocusComplete(int mins) async {
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+    if (todayFocusDate != todayStr) {
+      todayFocusDate = todayStr;
+      todayFocusCount = 0;
+    }
+    todayFocusCount += 1;
+    totalFocusMinutes += mins;
+    await _prefs.setString("today_focus_date", todayFocusDate);
+    await _prefs.setInt("today_focus_count", todayFocusCount);
+    await _prefs.setInt("total_focus_minutes", totalFocusMinutes);
+    _checkAchievement("act_focus", totalFocusMinutes, [25, 300, 1200, 3000]);
+    notifyListeners();
+  }
+
+  Future<void> incrementTodoDone() async {
+    totalTodosDone += 1;
+    await _prefs.setInt("total_todos_done", totalTodosDone);
+    _checkAchievement("act_todos", totalTodosDone, [1, 5, 20, 100, 300]);
+    notifyListeners();
+  }
+
+  void _checkAchievement(String id, int currentVal, List<int> targets) {
+    int targetLv = 0;
+    for (int i = 0; i < targets.length; i++) {
+      if (currentVal >= targets[i]) targetLv = i + 1;
+    }
+    if (targetLv <= 0) return;
+    final prevLv = (unlockedAchievements[id]?["level"] as int?) ?? 0;
+    if (targetLv > prevLv) {
+      unlockedAchievements[id] = {
+        "level": targetLv,
+        "time": DateTime.now().toString().substring(0, 16),
+      };
+      _prefs.setString("unlocked_achievements", jsonEncode(unlockedAchievements));
+    }
+  }
+}
