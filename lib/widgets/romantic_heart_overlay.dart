@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../services/auth_space_service.dart';
 import '../services/haptic_engine.dart';
 
 class RomanticHeartOverlay {
@@ -17,12 +18,11 @@ class RomanticHeartOverlay {
     return pattern.hasMatch(cleaned);
   }
 
-  /// 根据当前设备绑定的 userRole（"tong" 或 "ning"）生成给另一半的专属告白文案
-  static String buildMessageForRole(String userRole) {
-    if (userRole == "tong") {
-      return "成员A我也爱你 ❤️";
-    } else if (userRole == "ning") {
-      return "成员B我也爱你 ❤️";
+  /// 动态读取当前空间搭档昵称生成告白文案，适配公开版所有用户
+  static String buildMessageForRole([String userRole = ""]) {
+    final partner = (AuthSpaceService.instance.partnerNickname ?? "").trim();
+    if (partner.isNotEmpty) {
+      return "$partner我也爱你 ❤️";
     }
     return "我也超级爱你 ❤️";
   }
@@ -232,7 +232,7 @@ class _RomanticHeartLayerState extends State<_RomanticHeartLayer>
                           widget.message,
                           style: const TextStyle(
                             fontSize: 17,
-                            fontWeight: FontWeight.bold, fontFamily: "FangSong",
+                            fontWeight: FontWeight.bold,
                             color: Color(0xFFE11D48),
                             letterSpacing: 0.6,
                           ),

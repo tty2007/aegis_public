@@ -9,15 +9,16 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
   NotificationService._();
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+  FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   int _instantSeq = 2000000;
 
   static const String _instantChannelId = 'aegis_instant_alert_v4';
-  static const String _nudgeChannelId = 'aegis_nudge_alert_v1';
+  static const String _nudgeChannelId = 'aegis_nudge_alert_v3';
   static const String _alarmChannelId = 'aegis_alarm_v4';
 
-  Future<void> init() async {
+  Future<void> init({bool isBackground = false}) async {
     if (_initialized) return;
 
     try {
@@ -29,13 +30,34 @@ class NotificationService {
     const initSettings = InitializationSettings(android: androidInit);
 
     await _plugin.initialize(settings: initSettings);
-    await requestPermissions();
+
+    // 显式向 Android / HyperOS 预先注册高优先级轻敲渠道，确保横幅与震动生效
+    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (androidImpl != null) {
+      await androidImpl.createNotificationChannel(
+        AndroidNotificationChannel(
+          _nudgeChannelId,
+          'Aegis 双人轻敲提醒',
+          description: '实时接收搭档发送的轻敲震动提醒',
+          importance: Importance.max,
+          playSound: true,
+          enableVibration: true,
+          vibrationPattern: Int64List.fromList([0, 140, 100, 180]),
+        ),
+      );
+    }
+
+    if (!isBackground) {
+      await requestPermissions();
+    }
     _initialized = true;
   }
 
   /// 申请通知权限与精确闹钟权限，返回通知权限是否可用
   Future<bool> requestPermissions() async {
-    final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
     final notifGranted = await androidImpl?.requestNotificationsPermission();
     await androidImpl?.requestExactAlarmsPermission();
     return notifGranted ?? true;
@@ -73,16 +95,25 @@ class NotificationService {
     );
   }
 
-  /// 收到另一半心跳轻敲时的系统级横幅通知 + 心跳双连震波形
-  Future<void> notifyPartnerNudge(String partnerName) async {
-    await init();
+  /// 收到搭档轻敲时的系统级横幅通知 + 双连震波形（兼容前后台 Isolate 调用）
+  Future<void> notifyPartnerNudge(
+      String partnerName, {
+        bool isLove = false,
+        String? customBody,
+        bool isBackground = false,
+      }) async {
+    await init(isBackground: isBackground);
     final notifId = _instantSeq++ % 899999 + 2000000;
+    final title =
+    isLove ? '收到$partnerName的爱心雨' : '收到$partnerName的轻敲';
+    final body = customBody ??
+        (isLove ? '$partnerName轻敲了你一下 ❤️' : '$partnerName轻敲了你一下');
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         _nudgeChannelId,
-        'Aegis 双人心跳轻敲',
-        channelDescription: '收到另一半发送的心跳轻敲提醒',
+        'Aegis 双人轻敲提醒',
+        channelDescription: '实时接收搭档发送的轻敲震动提醒',
         importance: Importance.max,
         priority: Priority.max,
         visibility: NotificationVisibility.public,
@@ -90,15 +121,15 @@ class NotificationService {
         autoCancel: true,
         playSound: true,
         enableVibration: true,
-        vibrationPattern: Int64List.fromList([0, 80, 110, 130]),
-        ticker: '收到$partnerName的心跳轻敲',
+        vibrationPattern: Int64List.fromList([0, 140, 100, 180]),
+        ticker: title,
       ),
     );
 
     await _plugin.show(
       id: notifId,
-      title: '收到$partnerName的心跳轻敲',
-      body: '对方刚刚在想你啦',
+      title: title,
+      body: body,
       notificationDetails: details,
     );
   }
@@ -177,7 +208,8 @@ class NotificationService {
     required DateTime now,
   }) {
     final countMatch = RegExp(r'\[COUNT:(\d+)\]').firstMatch(note);
-    final maxCount = countMatch != null ? int.tryParse(countMatch.group(1) ?? '') : null;
+    final maxCount =
+    countMatch != null ? int.tryParse(countMatch.group(1) ?? '') : null;
 
     DateTime? occurrenceAt(int idx) {
       if (maxCount != null && idx >= maxCount) return null;
@@ -192,7 +224,8 @@ class NotificationService {
         final d = origStart.day.clamp(1, _daysInMonth(y, m));
         return DateTime(y, m, d, origStart.hour, origStart.minute);
       } else if (note.contains('[HALFYEARLY]')) {
-        final totalMonths = (origStart.year * 12 + origStart.month - 1) + idx * 6;
+        final totalMonths =
+            (origStart.year * 12 + origStart.month - 1) + idx * 6;
         final y = totalMonths ~/ 12;
         final m = totalMonths % 12 + 1;
         final d = origStart.day.clamp(1, _daysInMonth(y, m));
@@ -211,7 +244,8 @@ class NotificationService {
           } else if (unit == 'week') {
             return origStart.add(Duration(days: idx * interval * 7));
           } else if (unit == 'month') {
-            final totalMonths = (origStart.year * 12 + origStart.month - 1) + idx * interval;
+            final totalMonths =
+                (origStart.year * 12 + origStart.month - 1) + idx * interval;
             final y = totalMonths ~/ 12;
             final mon = totalMonths % 12 + 1;
             final d = origStart.day.clamp(1, _daysInMonth(y, mon));
@@ -256,7 +290,8 @@ class NotificationService {
         }
         final rawDdl = r['deadline'];
         if (rawDdl is num && rawDdl > 0) {
-          final ddl = DateTime.fromMillisecondsSinceEpoch((rawDdl.toDouble() * 1000).round());
+          final ddl = DateTime.fromMillisecondsSinceEpoch(
+              (rawDdl.toDouble() * 1000).round());
           final notifyAt = ddl.subtract(Duration(minutes: advanceMinutes));
           if (notifyAt.isAfter(now)) {
             await scheduleReminder(

@@ -1,0 +1,218 @@
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+import requests
+
+ROOT = Path(__file__).resolve().parent
+ENV_FILE = ROOT / ".release.env"
+PUBSPEC_FILE = ROOT / "pubspec.yaml"
+CONSTANTS_FILE = ROOT / "lib" / "core" / "constants.dart"
+APK_PATH = ROOT / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
+
+
+def load_env() -> dict:
+    if not ENV_FILE.exists():
+        sys.exit("❌ 未找到 .release.env 配置文件，请先创建并填写 Token。")
+    env = {}
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def run_cmd(cmd: list[str]):
+    print(f"\n▶ 执行: {' '.join(cmd)}")
+    subprocess.run(cmd, cwd=ROOT, check=True, shell=(os.name == "nt"))
+
+
+def sync_version(new_version: str | None) -> str:
+    pub_text = PUBSPEC_FILE.read_text(encoding="utf-8")
+    if new_version:
+        if "+" not in new_version:
+            sys.exit("❌ 版本号必须包含构建号，例如: 1.0.0-beta.2+2")
+        pub_text = re.sub(
+            r"^version:\s*.*$",
+            f"version: {new_version}",
+            pub_text,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        PUBSPEC_FILE.write_text(pub_text, encoding="utf-8")
+    else:
+        m = re.search(r"^version:\s*([^\s#]+)", pub_text, flags=re.MULTILINE)
+        if not m:
+            sys.exit("❌ 无法从 pubspec.yaml 读取 version")
+        new_version = m.group(1).strip()
+
+    display_ver = new_version.split("+")[0]
+    if CONSTANTS_FILE.exists():
+        const_text = CONSTANTS_FILE.read_text(encoding="utf-8")
+        const_text = re.sub(
+            r'static const String appVersion\s*=\s*"[^"]*";',
+            f'static const String appVersion = "{display_ver}";',
+            const_text,
+        )
+        CONSTANTS_FILE.write_text(const_text, encoding="utf-8")
+
+    print(f"✅ 当前发版版本: {new_version} (界面显示: v{display_ver})")
+    return new_version
+
+
+def build_apk(env: dict):
+    cmd = ["flutter", "build", "apk", "--release"]
+    if env.get("SUPABASE_URL"):
+        cmd.append(f"--dart-define=SUPABASE_URL={env['SUPABASE_URL']}")
+    if env.get("SUPABASE_ANON_KEY"):
+        cmd.append(f"--dart-define=SUPABASE_ANON_KEY={env['SUPABASE_ANON_KEY']}")
+    run_cmd(cmd)
+    if not APK_PATH.exists():
+        sys.exit(f"❌ 打包完成但未找到安装包: {APK_PATH}")
+
+
+def push_git(tag: str):
+    # 若本地同时配置了 origin (GitHub) 和 gitee 远程库，一并推送代码
+    remotes = subprocess.check_output(
+        ["git", "remote"], cwd=ROOT, text=True
+    ).splitlines()
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=ROOT, text=True
+    ).strip()
+    if status:
+        run_cmd(["git", "add", "."])
+        run_cmd(["git", "commit", "-m", f"chore(release): {tag}"])
+    for remote in remotes:
+        run_cmd(["git", "push", remote, "main"])
+
+
+def publish_github(env: dict, tag: str, notes: str, is_prerelease: bool, apk_name: str):
+    owner = env["GITHUB_OWNER"]
+    repo = env["GITHUB_REPO"]
+    headers = {
+        "Authorization": f"Bearer {env['GITHUB_TOKEN']}",
+        "Accept": "application/vnd.github+json",
+    }
+
+    print("\n🚀 正在发布到 GitHub Releases...")
+    resp = requests.post(
+        f"https://api.github.com/repos/{owner}/{repo}/releases",
+        headers=headers,
+        json={
+            "tag_name": tag,
+            "target_commitish": "main",
+            "name": f"Aegis {tag}",
+            "body": notes,
+            "prerelease": is_prerelease,
+        },
+        timeout=30,
+    )
+    resp.raise_for_status()
+    release_id = resp.json()["id"]
+
+    upload_url = (
+        f"https://uploads.github.com/repos/{owner}/{repo}/releases/"
+        f"{release_id}/assets?name={apk_name}"
+    )
+    with APK_PATH.open("rb") as f:
+        up = requests.post(
+            upload_url,
+            headers={
+                **headers,
+                "Content-Type": "application/vnd.android.package-archive",
+            },
+            data=f,
+            timeout=180,
+        )
+    up.raise_for_status()
+    print(f"✅ GitHub 发版成功: {up.json().get('browser_download_url')}")
+
+
+def publish_gitee_and_clean_old(
+        env: dict, tag: str, notes: str, is_prerelease: bool, apk_name: str
+):
+    owner = env["GITEE_OWNER"]
+    repo = env["GITEE_REPO"]
+    token = env["GITEE_TOKEN"]
+    base_api = f"https://gitee.com/api/v5/repos/{owner}/{repo}"
+
+    print("\n🧹 正在清理 Gitee 历史发行版中的旧 APK 附件...")
+    old_releases = requests.get(
+        f"{base_api}/releases",
+        params={"access_token": token, "page": 1, "per_page": 20},
+        timeout=20,
+    )
+    old_releases.raise_for_status()
+    for rel in old_releases.json():
+        rel_id = rel["id"]
+        rel_tag = rel.get("tag_name", "")
+        files_resp = requests.get(
+            f"{base_api}/releases/{rel_id}/attach_files",
+            params={"access_token": token},
+            timeout=20,
+        )
+        if files_resp.status_code != 200:
+            continue
+        for att in files_resp.json():
+            att_name = att.get("name", "")
+            if att_name.endswith(".apk"):
+                del_resp = requests.delete(
+                    f"{base_api}/releases/{rel_id}/attach_files/{att['id']}",
+                    params={"access_token": token},
+                    timeout=20,
+                )
+                if del_resp.status_code in (200, 204):
+                    print(f"   🗑 已删除旧附件: [{rel_tag}] {att_name}")
+
+    print("\n🚀 正在发布到 Gitee 发行版...")
+    create_resp = requests.post(
+        f"{base_api}/releases",
+        json={
+            "access_token": token,
+            "tag_name": tag,
+            "target_commitish": "main",
+            "name": f"Aegis {tag}",
+            "body": notes,
+            "prerelease": is_prerelease,
+        },
+        timeout=30,
+    )
+    create_resp.raise_for_status()
+    new_rel_id = create_resp.json()["id"]
+
+    with APK_PATH.open("rb") as f:
+        up_resp = requests.post(
+            f"{base_api}/releases/{new_rel_id}/attach_files",
+            data={"access_token": token},
+            files={"file": (apk_name, f, "application/vnd.android.package-archive")},
+            timeout=180,
+        )
+    up_resp.raise_for_status()
+    download_url = up_resp.json().get("browser_download_url", "")
+    print(f"✅ Gitee 发版成功！直接下载链接:\n   {download_url}")
+
+
+def main():
+    env = load_env()
+    # 用法: python release.py [新版本号] [更新说明]
+    arg_ver = sys.argv[1] if len(sys.argv) > 1 else None
+    notes = sys.argv[2] if len(sys.argv) > 2 else "修复已知问题并优化同步体验"
+
+    full_ver = sync_version(arg_ver)
+    display_ver = full_ver.split("+")[0]
+    tag = f"v{display_ver}"
+    apk_name = f"Aegis-{tag}.apk"
+    is_prerelease = any(k in display_ver.lower() for k in ("alpha", "beta", "gamma", "rc"))
+
+    build_apk(env)
+    push_git(tag)
+    publish_github(env, tag, notes, is_prerelease, apk_name)
+    publish_gitee_and_clean_old(env, tag, notes, is_prerelease, apk_name)
+    print("\n🎉 全部流程执行完毕！")
+
+
+if __name__ == "__main__":
+    main()

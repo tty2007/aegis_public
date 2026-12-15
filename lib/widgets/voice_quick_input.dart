@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import '../services/auth_space_service.dart';
 import '../services/haptic_engine.dart';
 import 'golden_toast.dart';
 import 'romantic_heart_overlay.dart';
@@ -665,7 +666,9 @@ class _VoiceMicFabState extends State<VoiceMicFab>
         return;
       }
 
-      if (RomanticHeartOverlay.isLoveEasterEgg(rawText)) {
+      // 仅专属白名单账号且已绑定搭档时触发爱心雨彩蛋，普通用户直接走正常待办解析
+      if (AuthSpaceService.instance.isLoveEasterEggAllowed &&
+          RomanticHeartOverlay.isLoveEasterEgg(rawText)) {
         RomanticHeartOverlay.show(context, userRole: widget.userRole);
         if (widget.onLoveEasterEggTriggered != null) {
           unawaited(widget.onLoveEasterEggTriggered!());

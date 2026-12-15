@@ -2,21 +2,22 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
+import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
 
-typedef ScheduleItem = Map< String, dynamic >;
+typedef ScheduleItem = Map<String, dynamic>;
 
 class SchedulePage extends StatefulWidget {
   final AppSettings settings;
   final CloudTodoService cloud;
-  final List< ScheduleItem > myRows;
-  final List< ScheduleItem > partnerRows;
-  final Future< void > Function() onRefresh;
-  final ValueChanged< bool >? onScrollCollapseChanged;
+  final List<ScheduleItem> myRows;
+  final List<ScheduleItem> partnerRows;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<bool>? onScrollCollapseChanged;
 
   const SchedulePage({
     super.key,
@@ -29,26 +30,25 @@ class SchedulePage extends StatefulWidget {
   });
 
   @override
-  State< SchedulePage > createState() => _SchedulePageState();
+  State<SchedulePage> createState() => _SchedulePageState();
 }
 
-class _SchedulePageState extends State< SchedulePage > {
+class _SchedulePageState extends State<SchedulePage> {
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  DateTime _selectedDay = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+  DateTime _selectedDay =
+  DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
   final TextEditingController _titleCtrl = TextEditingController();
 
   // 视角筛选："mine"（只看自己） | "partner"（只看对方） | "both"（双方同屏）
   String _viewScope = "both";
   int _monthDirection = 1;
-  int _dayDirection = 1; // 1: 向后选日期 | -1: 向前选日期
-
-  // 滚动折叠状态（竖屏与横屏统一触发顶部主横条平滑移出）
+  int _dayDirection = 1;
   bool _isHeaderCollapsed = false;
 
   // 重复周期："none" | "daily" | "monthly" | "halfyearly" | "yearly" | "custom"
   String _repeatType = "none";
   int _customInterval = 2;
-  String _customUnit = "day"; // "day" | "week" | "month"
+  String _customUnit = "day";
 
   // 重复次数："infinite"（无限循环） | "count"（限定次数）
   String _repeatLimitType = "infinite";
@@ -74,11 +74,23 @@ class _SchedulePageState extends State< SchedulePage > {
     return _countCtrl!;
   }
 
+  String get _effectiveScope =>
+      AuthSpaceService.instance.hasPartner ? _viewScope : "mine";
+
+  String get _myName {
+    final n = (AuthSpaceService.instance.nickname ?? "").trim();
+    return n.isNotEmpty ? n : "我";
+  }
+
+  String get _partnerName {
+    final n = (AuthSpaceService.instance.partnerNickname ?? "").trim();
+    return n.isNotEmpty ? n : "搭档";
+  }
+
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
     final metrics = notification.metrics;
 
-    // 1. 仅当页面内容超过一屏（可滚动距离 > 72px）时，才启用上滑隐藏顶部标题栏
     final hasEnoughContentToScroll = metrics.maxScrollExtent > 72.0;
 
     if (!hasEnoughContentToScroll) {
@@ -89,13 +101,10 @@ class _SchedulePageState extends State< SchedulePage > {
       return false;
     }
 
-    // 2. 内容占满一屏且向上滑动超过 24px 时，平滑折叠顶部标题栏
     if (!_isHeaderCollapsed && metrics.pixels > 24.0) {
       setState(() => _isHeaderCollapsed = true);
       widget.onScrollCollapseChanged?.call(true);
-    }
-    // 3. 滑回顶部（pixels <= 4px）或到达顶部继续下拉（Overscroll）时，立即恢复顶部标题栏
-    else if (_isHeaderCollapsed &&
+    } else if (_isHeaderCollapsed &&
         (metrics.pixels <= 4.0 ||
             (notification is OverscrollNotification &&
                 notification.overscroll < -4.0))) {
@@ -170,8 +179,6 @@ class _SchedulePageState extends State< SchedulePage > {
     _setRepeatCount(parsed ?? 1);
   }
 
-  String get _partnerName => widget.settings.userRole == "tong" ? "成员B" : "成员A";
-
   String _formatTimeOfDay(TimeOfDay t) {
     final hh = t.hour.toString().padLeft(2, '0');
     final mm = t.minute.toString().padLeft(2, '0');
@@ -180,7 +187,7 @@ class _SchedulePageState extends State< SchedulePage > {
 
   int _toMinutes(TimeOfDay t) => t.hour * 60 + t.minute;
 
-  Future< void > _pickStartTime() async {
+  Future<void> _pickStartTime() async {
     final picked = await showTimePicker(
       context: context,
       initialTime: _startTime,
@@ -200,7 +207,7 @@ class _SchedulePageState extends State< SchedulePage > {
     });
   }
 
-  Future< void > _pickEndTime() async {
+  Future<void> _pickEndTime() async {
     final picked = await showTimePicker(
       context: context,
       initialTime: _endTime,
@@ -216,9 +223,8 @@ class _SchedulePageState extends State< SchedulePage > {
     setState(() => _endTime = picked);
   }
 
-  // 本地乐观缓存：添加/删除日程瞬间生效
-  final Set< int > _optimisticDeleted = {};
-  final List< ScheduleItem > _optimisticAdded = [];
+  final Set<int> _optimisticDeleted = {};
+  final List<ScheduleItem> _optimisticAdded = [];
   int _tempIdSeed = -1;
 
   @override
@@ -246,9 +252,8 @@ class _SchedulePageState extends State< SchedulePage > {
 
   int _daysInMonth(int year, int month) => DateTime(year, month + 1, 0).day;
 
-  /// 构造存入 note 的重复周期、次数与默认提醒标记
   String _buildRepeatTag() {
-    final tags = < String >[];
+    final tags = <String>[];
     if (_repeatType != "none") {
       switch (_repeatType) {
         case "daily":
@@ -316,8 +321,8 @@ class _SchedulePageState extends State< SchedulePage > {
     return maxCount != null ? "$base（共$maxCount次）" : base;
   }
 
-  /// 判断某条日程是否命中目标日期（支持重复次数上限校验）
-  bool _matchesScheduleDate(DateTime orig, DateTime target, String note, String category) {
+  bool _matchesScheduleDate(
+      DateTime orig, DateTime target, String note, String category) {
     final o = DateTime(orig.year, orig.month, orig.day);
     final t = DateTime(target.year, target.month, target.day);
     if (t.isBefore(o)) return false;
@@ -376,9 +381,9 @@ class _SchedulePageState extends State< SchedulePage > {
     return true;
   }
 
-  List< ScheduleItem > get _effectiveMyRows {
-    final existingIds = < int >{};
-    final list = < ScheduleItem >[];
+  List<ScheduleItem> get _effectiveMyRows {
+    final existingIds = <int>{};
+    final list = <ScheduleItem>[];
     for (final r in widget.myRows) {
       final id = r["id"] as int;
       existingIds.add(id);
@@ -398,11 +403,12 @@ class _SchedulePageState extends State< SchedulePage > {
     return list;
   }
 
-  List< ScheduleItem > _eventsForDay(DateTime day) {
+  List<ScheduleItem> _eventsForDay(DateTime day) {
     final targetStr = _fmtDate(day);
-    final res = < ScheduleItem >[];
+    final res = <ScheduleItem>[];
+    final scope = _effectiveScope;
 
-    void collect(List< ScheduleItem > rows, bool isPartner) {
+    void collect(List<ScheduleItem> rows, bool isPartner) {
       for (final r in rows) {
         final src = (r["source"] ?? "todo").toString();
         if (src != "schedule") continue;
@@ -425,10 +431,10 @@ class _SchedulePageState extends State< SchedulePage > {
       }
     }
 
-    if (_viewScope == "mine" || _viewScope == "both") {
+    if (scope == "mine" || scope == "both") {
       collect(_effectiveMyRows, false);
     }
-    if (_viewScope == "partner" || _viewScope == "both") {
+    if (scope == "partner" || scope == "both") {
       collect(widget.partnerRows, true);
     }
     return res;
@@ -437,7 +443,8 @@ class _SchedulePageState extends State< SchedulePage > {
   void _selectDay(DateTime target) {
     final normalized = DateTime(target.year, target.month, target.day);
     final targetMonth = DateTime(normalized.year, normalized.month);
-    if (_fmtDate(normalized) == _fmtDate(_selectedDay) && targetMonth == _focusedMonth) {
+    if (_fmtDate(normalized) == _fmtDate(_selectedDay) &&
+        targetMonth == _focusedMonth) {
       return;
     }
 
@@ -461,7 +468,7 @@ class _SchedulePageState extends State< SchedulePage > {
     });
   }
 
-  Future< void > _addSchedule() async {
+  Future<void> _addSchedule() async {
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) return;
 
@@ -488,7 +495,7 @@ class _SchedulePageState extends State< SchedulePage > {
         : "全天";
     final tempId = _tempIdSeed--;
 
-    final tempRow = < String, dynamic >{
+    final tempRow = <String, dynamic>{
       "id": tempId,
       "owner": widget.settings.userRole,
       "title": title,
@@ -531,14 +538,14 @@ class _SchedulePageState extends State< SchedulePage > {
     }
   }
 
-  Future< void > _deleteSchedule(ScheduleItem ev) async {
+  Future<void> _deleteSchedule(ScheduleItem ev) async {
     final title = (ev["title"] ?? "").toString();
     final repeatLabel = (ev["_repeat_label"] ?? "").toString();
     final confirmMsg = repeatLabel.isNotEmpty
         ? "确定要删除「$title」吗？\n（该日程为$repeatLabel，删除后所有周期将一并移除且无法恢复）"
         : "确定要删除「$title」吗？删除后无法恢复。";
 
-    final confirmed = await showGeneralDialog< bool >(
+    final confirmed = await showGeneralDialog<bool>(
       context: context,
       barrierDismissible: true,
       barrierLabel: "取消",
@@ -548,7 +555,7 @@ class _SchedulePageState extends State< SchedulePage > {
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween< double >(begin: 0.90, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -563,9 +570,13 @@ class _SchedulePageState extends State< SchedulePage > {
         ),
         content: Text(confirmMsg),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("取消")),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text("取消")),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            style: FilledButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text("删除"),
           ),
@@ -595,9 +606,13 @@ class _SchedulePageState extends State< SchedulePage > {
   }
 
   Widget _buildScopeSwitcher() {
+    if (!AuthSpaceService.instance.hasPartner) {
+      return const SizedBox.shrink();
+    }
+
     final scopeOptions = [
       ("both", "双方日程"),
-      ("mine", "我的日程"),
+      ("mine", "$_myName的日程"),
       ("partner", "$_partnerName的日程"),
     ];
 
@@ -606,53 +621,75 @@ class _SchedulePageState extends State< SchedulePage > {
       child: StaggeredEntrance(
         index: 0,
         child: GlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.visibility_outlined, size: 17, color: Color(0xFF0284C7)),
-              const SizedBox(width: 8),
-              const Text(
-                "日程视角：",
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0284C7).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: const Color(0xFF0284C7).withValues(alpha: 0.48),
-                    width: 1,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxDropdownWidth =
+              (constraints.maxWidth - 115.0).clamp(80.0, 220.0);
+
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.visibility_outlined,
+                      size: 17, color: Color(0xFF0284C7)),
+                  const SizedBox(width: 6),
+                  const Text(
+                    "日程视角：",
+                    style:
+                    TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                   ),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton< String >(
-                    value: _viewScope,
-                    isDense: true,
-                    borderRadius: BorderRadius.circular(10),
-                    icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF0284C7)),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0284C7),
-                    ),
-                    items: [
-                      for (final (key, label) in scopeOptions)
-                        DropdownMenuItem< String >(
-                          value: key,
-                          child: Text(label),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color:
+                          const Color(0xFF0284C7).withValues(alpha: 0.48),
+                          width: 1,
                         ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _viewScope = v);
-                    },
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _viewScope,
+                          isDense: true,
+                          borderRadius: BorderRadius.circular(10),
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                              size: 18, color: Color(0xFF0284C7)),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0284C7),
+                          ),
+                          items: [
+                            for (final (key, label) in scopeOptions)
+                              DropdownMenuItem<String>(
+                                value: key,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: maxDropdownWidth - 38.0,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _viewScope = v);
+                          },
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -662,21 +699,25 @@ class _SchedulePageState extends State< SchedulePage > {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.settings,
+      listenable:
+      Listenable.merge([widget.settings, AuthSpaceService.instance]),
       builder: (context, _) {
+        final hasPartner = AuthSpaceService.instance.hasPartner;
         final screenWidth = MediaQuery.sizeOf(context).width;
-        final isLandscapeOrTablet =
-            screenWidth >= 640 || MediaQuery.orientationOf(context) == Orientation.landscape;
+        final isLandscapeOrTablet = screenWidth >= 640 ||
+            MediaQuery.orientationOf(context) == Orientation.landscape;
         final bottomInset = MediaQuery.paddingOf(context).bottom + 96;
         final scopeBar = _buildScopeSwitcher();
-        final calendarCard = StaggeredEntrance(index: 1, child: _buildCalendarCard());
+        final calendarCard =
+        StaggeredEntrance(index: 1, child: _buildCalendarCard());
         final detailCard = StaggeredEntrance(
           index: 2,
-          child: _buildDetailCard(isCompactRightPane: isLandscapeOrTablet && screenWidth < 740),
+          child: _buildDetailCard(
+              isCompactRightPane: isLandscapeOrTablet && screenWidth < 740),
         );
 
         if (isLandscapeOrTablet) {
-          return NotificationListener< ScrollNotification >(
+          return NotificationListener<ScrollNotification>(
             onNotification: _onScrollNotification,
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -684,8 +725,10 @@ class _SchedulePageState extends State< SchedulePage > {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  scopeBar,
-                  const SizedBox(height: 12),
+                  if (hasPartner) ...[
+                    scopeBar,
+                    const SizedBox(height: 12),
+                  ],
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -700,13 +743,15 @@ class _SchedulePageState extends State< SchedulePage > {
           );
         }
 
-        return NotificationListener< ScrollNotification >(
+        return NotificationListener<ScrollNotification>(
           onNotification: _onScrollNotification,
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset),
             children: [
-              scopeBar,
-              const SizedBox(height: 12),
+              if (hasPartner) ...[
+                scopeBar,
+                const SizedBox(height: 12),
+              ],
               calendarCard,
               const SizedBox(height: 12),
               detailCard,
@@ -720,11 +765,12 @@ class _SchedulePageState extends State< SchedulePage > {
   Widget _buildCalendarCard() {
     final firstDay = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
     final isSundayStart = widget.settings.weekStartDay == 7;
-    // 关联「每周起始日」设置：weekStartDay == 7 时首列对齐周日，否则对齐周一
-    final startOffset = isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
+    final startOffset =
+    isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
     final gridStart = firstDay.subtract(Duration(days: startOffset));
     final todayStr = _fmtDate(DateTime.now());
     final selStr = _fmtDate(_selectedDay);
+    final scope = _effectiveScope;
 
     int? selCol;
     int? selRow;
@@ -744,20 +790,23 @@ class _SchedulePageState extends State< SchedulePage > {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 1. 顶部年/月切换导航栏（支持按年、按月切换及快速返回今天）
           Row(
             children: [
               Expanded(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 240),
                   child: Align(
-                    key: ValueKey< String >("${_focusedMonth.year}-${_focusedMonth.month}"),
+                    key: ValueKey<String>(
+                        "${_focusedMonth.year}-${_focusedMonth.month}"),
                     alignment: Alignment.centerLeft,
                     child: Text(
                       "${_focusedMonth.year}年${_focusedMonth.month}月",
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, fontFamily: "FangSong"),
+                      style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.bold,
+                          ),
                     ),
                   ),
                 ),
@@ -767,7 +816,8 @@ class _SchedulePageState extends State< SchedulePage > {
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
-                icon: const Icon(Icons.keyboard_double_arrow_left_rounded, size: 20),
+                icon: const Icon(Icons.keyboard_double_arrow_left_rounded,
+                    size: 20),
                 onPressed: () => _changeMonth(-12),
               ),
               IconButton(
@@ -785,7 +835,8 @@ class _SchedulePageState extends State< SchedulePage > {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: () => _selectDay(DateTime.now()),
-                child: const Text("今天", style: TextStyle(fontWeight: FontWeight.w600)),
+                child: const Text("今天",
+                    style: TextStyle(fontWeight: FontWeight.w600)),
               ),
               IconButton(
                 tooltip: "下个月",
@@ -800,14 +851,13 @@ class _SchedulePageState extends State< SchedulePage > {
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
-                icon: const Icon(Icons.keyboard_double_arrow_right_rounded, size: 20),
+                icon: const Icon(Icons.keyboard_double_arrow_right_rounded,
+                    size: 20),
                 onPressed: () => _changeMonth(12),
               ),
             ],
           ),
           const SizedBox(height: 6),
-
-          // 2. 星期表头栏（随 weekStartDay 动态对齐）
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Row(
@@ -820,7 +870,8 @@ class _SchedulePageState extends State< SchedulePage > {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: (weekHeaders[i] == "六" || weekHeaders[i] == "日")
+                          color: (weekHeaders[i] == "六" ||
+                              weekHeaders[i] == "日")
                               ? const Color(0xFF0284C7).withValues(alpha: 0.85)
                               : Colors.grey.shade600,
                         ),
@@ -830,14 +881,12 @@ class _SchedulePageState extends State< SchedulePage > {
               ],
             ),
           ),
-
-          // 3. 7×6 日期网格与共享选中滑块
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 280),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, anim) {
-              final slide = Tween< Offset >(
+              final slide = Tween<Offset>(
                 begin: Offset(0.06 * _monthDirection, 0.0),
                 end: Offset.zero,
               ).animate(anim);
@@ -847,7 +896,8 @@ class _SchedulePageState extends State< SchedulePage > {
               );
             },
             child: LayoutBuilder(
-              key: ValueKey< String >("grid-${_focusedMonth.year}-${_focusedMonth.month}-$_viewScope-$isSundayStart"),
+              key: ValueKey<String>(
+                  "grid-${_focusedMonth.year}-${_focusedMonth.month}-$scope-$isSundayStart"),
               builder: (context, constraints) {
                 final cellWidth = constraints.maxWidth / 7.0;
                 final cellHeight = cellWidth / 1.05;
@@ -872,8 +922,10 @@ class _SchedulePageState extends State< SchedulePage > {
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                   colors: [
-                                    const Color(0xFF0284C7).withValues(alpha: 0.24),
-                                    const Color(0xFF38BDF8).withValues(alpha: 0.14),
+                                    const Color(0xFF0284C7)
+                                        .withValues(alpha: 0.24),
+                                    const Color(0xFF38BDF8)
+                                        .withValues(alpha: 0.14),
                                   ],
                                 ),
                                 borderRadius: BorderRadius.circular(10),
@@ -883,7 +935,8 @@ class _SchedulePageState extends State< SchedulePage > {
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFF0284C7).withValues(alpha: 0.16),
+                                    color: const Color(0xFF0284C7)
+                                        .withValues(alpha: 0.16),
                                     blurRadius: 8,
                                     offset: const Offset(0, 2),
                                   ),
@@ -892,11 +945,11 @@ class _SchedulePageState extends State< SchedulePage > {
                             ),
                           ),
                         ),
-
                       GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 7,
                           childAspectRatio: 1.05,
                         ),
@@ -918,12 +971,14 @@ class _SchedulePageState extends State< SchedulePage > {
                               margin: const EdgeInsets.all(2),
                               decoration: BoxDecoration(
                                 color: (!isSel && isToday)
-                                    ? const Color(0xFF0284C7).withValues(alpha: 0.08)
+                                    ? const Color(0xFF0284C7)
+                                    .withValues(alpha: 0.08)
                                     : Colors.transparent,
                                 borderRadius: BorderRadius.circular(10),
                                 border: (!isSel && isToday)
                                     ? Border.all(
-                                  color: const Color(0xFF0284C7).withValues(alpha: 0.42),
+                                  color: const Color(0xFF0284C7)
+                                      .withValues(alpha: 0.42),
                                   width: 1,
                                 )
                                     : null,
@@ -938,11 +993,15 @@ class _SchedulePageState extends State< SchedulePage > {
                                     child: Text(
                                       "${d.day}",
                                       style: TextStyle(
-                                        fontWeight: (isSel || isToday) ? FontWeight.bold : FontWeight.normal,
+                                        fontWeight: (isSel || isToday)
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
                                         color: isSel
                                             ? const Color(0xFF0284C7)
                                             : (inMonth
-                                            ? (isToday ? const Color(0xFF0284C7) : null)
+                                            ? (isToday
+                                            ? const Color(0xFF0284C7)
+                                            : null)
                                             : Colors.grey),
                                       ),
                                     ),
@@ -1014,7 +1073,7 @@ class _SchedulePageState extends State< SchedulePage > {
                     maxLines: 1,
                     style: const TextStyle(
                       fontSize: 14,
-                      fontWeight: FontWeight.bold, fontFamily: "FangSong",
+                      fontWeight: FontWeight.bold,
                       color: Color(0xFF0284C7),
                     ),
                   ),
@@ -1022,7 +1081,8 @@ class _SchedulePageState extends State< SchedulePage > {
               ),
             ),
             const SizedBox(width: 4),
-            const Icon(Icons.edit_calendar_outlined, size: 15, color: Color(0xFF0284C7)),
+            const Icon(Icons.edit_calendar_outlined,
+                size: 15, color: Color(0xFF0284C7)),
           ],
         ),
       ),
@@ -1035,7 +1095,7 @@ class _SchedulePageState extends State< SchedulePage > {
     required int value,
     required int min,
     required int max,
-    required ValueChanged< int > onChanged,
+    required ValueChanged<int> onChanged,
     required VoidCallback onCommit,
   }) {
     return Row(
@@ -1075,25 +1135,29 @@ class _SchedulePageState extends State< SchedulePage > {
             onSubmitted: (_) => onCommit(),
             style: const TextStyle(
               fontSize: 13.5,
-              fontWeight: FontWeight.bold, fontFamily: "FangSong",
+              fontWeight: FontWeight.bold,
               color: Color(0xFF0284C7),
             ),
             decoration: InputDecoration(
               isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              contentPadding:
+              const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               filled: true,
               fillColor: const Color(0xFF0284C7).withValues(alpha: 0.10),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
+                borderSide: BorderSide(
+                    color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
+                borderSide: BorderSide(
+                    color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.3),
+                borderSide:
+                const BorderSide(color: Color(0xFF0284C7), width: 1.3),
               ),
             ),
           ),
@@ -1131,7 +1195,8 @@ class _SchedulePageState extends State< SchedulePage > {
       children: [
         Row(
           children: [
-            const Icon(Icons.repeat_rounded, size: 16, color: Color(0xFF0284C7)),
+            const Icon(Icons.repeat_rounded,
+                size: 16, color: Color(0xFF0284C7)),
             const SizedBox(width: 6),
             const Text(
               "重复周期：",
@@ -1154,11 +1219,12 @@ class _SchedulePageState extends State< SchedulePage > {
                 ),
               ),
               child: DropdownButtonHideUnderline(
-                child: DropdownButton< String >(
+                child: DropdownButton<String>(
                   value: _repeatType,
                   isDense: true,
                   borderRadius: BorderRadius.circular(10),
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF0284C7)),
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 18, color: Color(0xFF0284C7)),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
@@ -1166,7 +1232,7 @@ class _SchedulePageState extends State< SchedulePage > {
                   ),
                   items: [
                     for (final (key, label) in options)
-                      DropdownMenuItem< String >(
+                      DropdownMenuItem<String>(
                         value: key,
                         child: Text(label),
                       ),
@@ -1189,12 +1255,14 @@ class _SchedulePageState extends State< SchedulePage > {
               padding: const EdgeInsets.only(top: 8),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0284C7).withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: const Color(0xFF0284C7).withValues(alpha: 0.30),
+                    color:
+                    const Color(0xFF0284C7).withValues(alpha: 0.30),
                     width: 1,
                   ),
                 ),
@@ -1204,7 +1272,10 @@ class _SchedulePageState extends State< SchedulePage > {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text("每隔", style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      const Text("每隔",
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600)),
                       const SizedBox(width: 2),
                       _buildNumberStepper(
                         controller: _safeIntervalCtrl,
@@ -1218,17 +1289,20 @@ class _SchedulePageState extends State< SchedulePage > {
                       const SizedBox(width: 2),
                       Container(
                         height: 28,
-                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        padding:
+                        const EdgeInsets.symmetric(horizontal: 7),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                          color: const Color(0xFF0284C7)
+                              .withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: const Color(0xFF0284C7).withValues(alpha: 0.45),
+                            color: const Color(0xFF0284C7)
+                                .withValues(alpha: 0.45),
                             width: 1,
                           ),
                         ),
                         child: DropdownButtonHideUnderline(
-                          child: DropdownButton< String >(
+                          child: DropdownButton<String>(
                             value: _customUnit,
                             isDense: true,
                             borderRadius: BorderRadius.circular(8),
@@ -1243,18 +1317,25 @@ class _SchedulePageState extends State< SchedulePage > {
                               color: Color(0xFF0284C7),
                             ),
                             items: const [
-                              DropdownMenuItem(value: "day", child: Text("天")),
-                              DropdownMenuItem(value: "week", child: Text("周")),
-                              DropdownMenuItem(value: "month", child: Text("个月")),
+                              DropdownMenuItem(
+                                  value: "day", child: Text("天")),
+                              DropdownMenuItem(
+                                  value: "week", child: Text("周")),
+                              DropdownMenuItem(
+                                  value: "month", child: Text("个月")),
                             ],
                             onChanged: (v) {
-                              if (v != null) setState(() => _customUnit = v);
+                              if (v != null) {
+                                setState(() => _customUnit = v);
+                              }
                             },
                           ),
                         ),
                       ),
                       const SizedBox(width: 4),
-                      const Text("重复一次", style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      const Text("重复一次",
+                          style: TextStyle(
+                              fontSize: 12, color: Colors.grey)),
                     ],
                   ),
                 ),
@@ -1273,12 +1354,14 @@ class _SchedulePageState extends State< SchedulePage > {
               padding: const EdgeInsets.only(top: 8),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0284C7).withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: const Color(0xFF0284C7).withValues(alpha: 0.30),
+                    color:
+                    const Color(0xFF0284C7).withValues(alpha: 0.30),
                     width: 1,
                   ),
                 ),
@@ -1288,20 +1371,26 @@ class _SchedulePageState extends State< SchedulePage > {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text("重复次数：", style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      const Text("重复次数：",
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600)),
                       Container(
                         height: 28,
-                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        padding:
+                        const EdgeInsets.symmetric(horizontal: 7),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                          color: const Color(0xFF0284C7)
+                              .withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: const Color(0xFF0284C7).withValues(alpha: 0.45),
+                            color: const Color(0xFF0284C7)
+                                .withValues(alpha: 0.45),
                             width: 1,
                           ),
                         ),
                         child: DropdownButtonHideUnderline(
-                          child: DropdownButton< String >(
+                          child: DropdownButton<String>(
                             value: _repeatLimitType,
                             isDense: true,
                             borderRadius: BorderRadius.circular(8),
@@ -1316,11 +1405,15 @@ class _SchedulePageState extends State< SchedulePage > {
                               color: Color(0xFF0284C7),
                             ),
                             items: const [
-                              DropdownMenuItem(value: "infinite", child: Text("无限循环")),
-                              DropdownMenuItem(value: "count", child: Text("限定次数")),
+                              DropdownMenuItem(
+                                  value: "infinite", child: Text("无限循环")),
+                              DropdownMenuItem(
+                                  value: "count", child: Text("限定次数")),
                             ],
                             onChanged: (v) {
-                              if (v != null) setState(() => _repeatLimitType = v);
+                              if (v != null) {
+                                setState(() => _repeatLimitType = v);
+                              }
                             },
                           ),
                         ),
@@ -1337,7 +1430,9 @@ class _SchedulePageState extends State< SchedulePage > {
                           onCommit: _commitCountInput,
                         ),
                         const SizedBox(width: 2),
-                        const Text("次（含本次）", style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        const Text("次（含本次）",
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey)),
                       ],
                     ],
                   ),
@@ -1362,6 +1457,7 @@ class _SchedulePageState extends State< SchedulePage > {
   Widget _buildDetailCard({bool isCompactRightPane = false}) {
     final dayEvents = _eventsForDay(_selectedDay);
     final dayKey = _fmtDate(_selectedDay);
+    final scope = _effectiveScope;
 
     return GlassCard(
       child: Column(
@@ -1382,7 +1478,7 @@ class _SchedulePageState extends State< SchedulePage > {
               );
             },
             transitionBuilder: (child, anim) {
-              final slide = Tween< Offset >(
+              final slide = Tween<Offset>(
                 begin: Offset(0.0, 0.18 * _dayDirection),
                 end: Offset.zero,
               ).animate(anim);
@@ -1392,11 +1488,14 @@ class _SchedulePageState extends State< SchedulePage > {
               );
             },
             child: Align(
-              key: ValueKey< String >("$dayKey-${dayEvents.length}-$_viewScope"),
+              key: ValueKey<String>("$dayKey-${dayEvents.length}-$scope"),
               alignment: Alignment.centerLeft,
               child: Text(
                 _formatSelectedDayHeader(dayEvents.length),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: "FangSong"),
+                style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    ),
               ),
             ),
           ),
@@ -1406,15 +1505,18 @@ class _SchedulePageState extends State< SchedulePage > {
               Expanded(
                 child: TextField(
                   controller: _titleCtrl,
-                  onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                  decoration: const InputDecoration(hintText: "添加当日日程...", isDense: true),
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
+                  decoration: const InputDecoration(
+                      hintText: "添加当日日程...", isDense: true),
                   onSubmitted: (_) => _addSchedule(),
                 ),
               ),
               SpringPressWrapper(
                 pressedScale: 0.90,
                 child: IconButton(
-                  icon: const Icon(Icons.add_circle, color: Color(0xFF0284C7)),
+                  icon:
+                  const Icon(Icons.add_circle, color: Color(0xFF0284C7)),
                   onPressed: _addSchedule,
                 ),
               ),
@@ -1423,7 +1525,8 @@ class _SchedulePageState extends State< SchedulePage > {
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.access_time_rounded, size: 16, color: Color(0xFF0284C7)),
+              const Icon(Icons.access_time_rounded,
+                  size: 16, color: Color(0xFF0284C7)),
               const SizedBox(width: 6),
               const Text(
                 "日程时限：",
@@ -1432,9 +1535,11 @@ class _SchedulePageState extends State< SchedulePage > {
               const Spacer(),
               SciFiButton(
                 text: _isTimedSchedule ? "定时日程" : "全天日程",
-                icon: _isTimedSchedule ? Icons.schedule : Icons.wb_sunny_outlined,
+                icon:
+                _isTimedSchedule ? Icons.schedule : Icons.wb_sunny_outlined,
                 isPrimary: _isTimedSchedule,
-                onPressed: () => setState(() => _isTimedSchedule = !_isTimedSchedule),
+                onPressed: () =>
+                    setState(() => _isTimedSchedule = !_isTimedSchedule),
               ),
             ],
           ),
@@ -1473,7 +1578,9 @@ class _SchedulePageState extends State< SchedulePage > {
                     ),
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 6),
-                      child: Text("至", style: TextStyle(color: Colors.grey, fontSize: 12.5)),
+                      child: Text("至",
+                          style: TextStyle(
+                              color: Colors.grey, fontSize: 12.5)),
                     ),
                     Expanded(
                       child: _buildTimeBox(
@@ -1497,7 +1604,9 @@ class _SchedulePageState extends State< SchedulePage > {
             secondCurve: Curves.easeOutCubic,
             sizeCurve: Curves.easeOutCubic,
             alignment: Alignment.topLeft,
-            crossFadeState: dayEvents.isEmpty ? CrossFadeState.showFirst : CrossFadeState.showSecond,
+            crossFadeState: dayEvents.isEmpty
+                ? CrossFadeState.showFirst
+                : CrossFadeState.showSecond,
             firstChild: const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: Align(
@@ -1519,13 +1628,16 @@ class _SchedulePageState extends State< SchedulePage > {
                 );
               },
               child: dayEvents.isEmpty
-                  ? const SizedBox(key: ValueKey< String >("none"), width: double.infinity, height: 0)
+                  ? const SizedBox(
+                  key: ValueKey<String>("none"),
+                  width: double.infinity,
+                  height: 0)
                   : Column(
-                key: ValueKey< String >("events-$dayKey-$_viewScope"),
+                key: ValueKey<String>("events-$dayKey-$scope"),
                 children: [
                   for (int i = 0; i < dayEvents.length; i++)
                     StaggeredEntrance(
-                      key: ValueKey< Object >("ev-${dayEvents[i]["id"]}"),
+                      key: ValueKey<Object>("ev-${dayEvents[i]["id"]}"),
                       index: i,
                       child: ListTile(
                         dense: true,
@@ -1534,18 +1646,25 @@ class _SchedulePageState extends State< SchedulePage > {
                         subtitle: Text(
                           [
                             dayEvents[i]["time_range"] ?? "全天",
-                            if ((dayEvents[i]["_repeat_label"] ?? "").toString().isNotEmpty)
+                            if ((dayEvents[i]["_repeat_label"] ?? "")
+                                .toString()
+                                .isNotEmpty)
                               dayEvents[i]["_repeat_label"],
-                            if ((dayEvents[i]["_remind_label"] ?? "").toString().isNotEmpty)
+                            if ((dayEvents[i]["_remind_label"] ?? "")
+                                .toString()
+                                .isNotEmpty)
                               dayEvents[i]["_remind_label"],
-                            if (dayEvents[i]["_is_partner"] == true) "$_partnerName的日程",
+                            if (dayEvents[i]["_is_partner"] == true)
+                              "$_partnerName的日程",
                           ].join(" · "),
                         ),
                         trailing: dayEvents[i]["_is_partner"] == true
                             ? null
                             : IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
-                          onPressed: () => _deleteSchedule(dayEvents[i]),
+                          icon: const Icon(Icons.delete_outline,
+                              size: 18, color: Colors.redAccent),
+                          onPressed: () =>
+                              _deleteSchedule(dayEvents[i]),
                         ),
                       ),
                     ),

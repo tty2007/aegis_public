@@ -658,7 +658,7 @@ class _PomodoroPageState extends State<PomodoroPage>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: "FangSong", fontSize: 13)),
+        Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
         const SizedBox(width: 6),
         SpringPressWrapper(
           pressedScale: 0.88,
@@ -699,7 +699,7 @@ class _PomodoroPageState extends State<PomodoroPage>
                 maxLines: 1,
                 softWrap: false,
                 style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontFamily: "FangSong",
+                  fontWeight: FontWeight.bold,
                   fontSize: 13,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),

@@ -2,9 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/haptic_engine.dart';
 import 'golden_toast.dart';
+import '../services/auth_space_service.dart';
 
 class PartnerNudgeButton extends StatefulWidget {
-  final String myRole; // "tong" 或 "ning"
+  final String myRole;
   final Future<void> Function()? onSendNudge;
 
   const PartnerNudgeButton({
@@ -26,7 +27,10 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
     duration: const Duration(milliseconds: 240),
   );
 
-  String get _partnerName => widget.myRole == "tong" ? "成员B" : "成员A";
+  String get _partnerName {
+    final raw = (AuthSpaceService.instance.partnerNickname ?? "").trim();
+    return raw.isNotEmpty ? raw : "搭档";
+  }
 
   @override
   void dispose() {
@@ -40,11 +44,16 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
     if (now.difference(_lastSentAt).inMilliseconds < 450) return;
     _lastSentAt = now;
 
-    // 1. 立即同步触发动画与提示，零延迟反馈
+    // 1. 立即同步触发动画与天青蓝发出提示，零延迟反馈
     _beatCtrl.forward(from: 0.0).then((_) {
       if (mounted) _beatCtrl.reverse();
     });
-    showGoldenToast(context, "已轻敲$_partnerName", "专属心跳震动已发送");
+    showGoldenToast(
+      context,
+      "已轻敲$_partnerName",
+      "已向对方发送震动提醒",
+      direction: ToastDirection.sent,
+    );
 
     // 2. 后台并行触发马达震动与云端发送，不阻塞 UI
     unawaited(HapticEngine.instance.heartbeatNudge());
@@ -56,47 +65,51 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const rose = Color(0xFFF43F5E);
+    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _sendNudge,
-      child: AnimatedBuilder(
-        animation: _beatCtrl,
-        builder: (context, child) {
-          final scale = 1.0 + _beatCtrl.value * 0.16;
-          return Transform.scale(
-            scale: scale,
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 11),
-              decoration: BoxDecoration(
-                color: rose.withValues(alpha: isDark ? 0.14 : 0.08),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: rose.withValues(alpha: 0.34),
-                  width: 0.9,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.favorite_rounded, size: 15, color: rose),
-                  const SizedBox(width: 5),
-                  Text(
-                    "轻敲$_partnerName",
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFE11D48),
+    return ListenableBuilder(
+      listenable: AuthSpaceService.instance,
+      builder: (context, _) {
+        // 未绑定搭档时自动隐藏，不占用顶栏空间
+        if (!AuthSpaceService.instance.hasPartner) {
+          return const SizedBox.shrink();
+        }
+
+        return Tooltip(
+          message: "轻敲$_partnerName",
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _sendNudge,
+            child: AnimatedBuilder(
+              animation: _beatCtrl,
+              builder: (context, child) {
+                final scale = 1.0 + _beatCtrl.value * 0.18;
+                return Transform.scale(
+                  scale: scale,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent.withValues(alpha: isDark ? 0.16 : 0.09),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.36),
+                        width: 0.9,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.waving_hand_rounded,
+                      size: 16,
+                      color: accent,
                     ),
                   ),
-                ],
-              ),
+                );
+              },
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

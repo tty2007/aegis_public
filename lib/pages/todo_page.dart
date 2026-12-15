@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_settings.dart';
+import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
 import '../widgets/glass_card.dart';
@@ -10,15 +14,15 @@ import '../widgets/vivid_progress_ring.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
 
-typedef TodoItem = Map< String, dynamic >;
+typedef TodoItem = Map<String, dynamic>;
 
 class TodoPage extends StatefulWidget {
   final AppSettings settings;
   final CloudTodoService cloud;
-  final List< Map< String, dynamic > > myRows;
-  final List< Map< String, dynamic > > partnerRows;
-  final Future< void > Function() onRefresh;
-  final ValueChanged< bool >? onScrollCollapseChanged;
+  final List<TodoItem> myRows;
+  final List<TodoItem> partnerRows;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<bool>? onScrollCollapseChanged;
 
   const TodoPage({
     super.key,
@@ -31,16 +35,254 @@ class TodoPage extends StatefulWidget {
   });
 
   @override
-  State< TodoPage > createState() => _TodoPageState();
+  State<TodoPage> createState() => _TodoPageState();
 }
 
-class _TodoPageState extends State< TodoPage > {
+class _TodoPageState extends State<TodoPage> {
   final TextEditingController _inputCtrl = TextEditingController();
+  final ScrollController _listScrollCtrl = ScrollController();
+  final GlobalKey _reorderSliverKey = GlobalKey();
   bool _isPartnerScope = false;
   bool _isGridMode = false;
   String _filter = "all";
   DateTime? _selectedDdl;
   bool _isPinned = false;
+
+  // 仅在首次打开页面时播放列表交错入场动画，避免后续拖拽重排时整页闪烁
+  bool _enableEntranceAnim = true;
+  Timer? _entranceGuardTimer;
+
+  // 自定义拖拽排序顺序缓存（持久化到本地，防止定时云端轮询覆盖用户手动排序）
+  List<int> _customOrderIds = [];
+  String? _loadedOrderUid;
+
+  // 跨分组错误拖放时的肉眼可见平移动画状态
+  List<int>? _tempPreviewOrderIds;
+  final Map<int, double> _returnSlideOffsets = {};
+  final Map<int, int> _returnSlideTokens = {};
+  int? _returningLeaderId;
+  int _returnBatchSeed = 0;
+  Timer? _snapBackTimer;
+  Timer? _clearReturnStateTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ensureCustomOrderLoaded());
+    _entranceGuardTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted && _enableEntranceAnim) {
+        setState(() => _enableEntranceAnim = false);
+      }
+    });
+  }
+
+  String get _customOrderStorageKey =>
+      "aegis_todo_custom_order_${AuthSpaceService.instance.userId ?? 'guest'}";
+
+  Future<void> _ensureCustomOrderLoaded() async {
+    final currentUid = AuthSpaceService.instance.userId ?? "guest";
+    if (_loadedOrderUid == currentUid) return;
+    _loadedOrderUid = currentUid;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_customOrderStorageKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = (jsonDecode(raw) as List<dynamic>)
+            .map((e) => (e as num).toInt())
+            .toList();
+        if (mounted) {
+          setState(() => _customOrderIds = decoded);
+        }
+      } else if (mounted) {
+        setState(() => _customOrderIds = []);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCustomOrder() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_customOrderStorageKey, jsonEncode(_customOrderIds));
+    } catch (_) {}
+  }
+
+  int _customOrderIndex(TodoItem item) {
+    if (_customOrderIds.isEmpty) return -1;
+    final id = item["id"] as int?;
+    if (id != null) {
+      final idx = _customOrderIds.indexOf(id);
+      if (idx != -1) return idx;
+    }
+    final realId = item["_realId"] as int?;
+    if (realId != null) {
+      return _customOrderIds.indexOf(realId);
+    }
+    return -1;
+  }
+
+  double _measureAverageRowPitch(int itemCount) {
+    if (itemCount <= 0) return 70.0;
+    final ro = _reorderSliverKey.currentContext?.findRenderObject();
+    if (ro is RenderSliverList && ro.geometry != null) {
+      final totalExtent = ro.geometry!.scrollExtent;
+      if (totalExtent > 20.0) {
+        return totalExtent / itemCount;
+      }
+    }
+    return 70.0;
+  }
+
+  void _onReorderTodos(
+      List<TodoItem> currentFiltered, int oldIndex, int newIndex) {
+    if (oldIndex < newIndex) {
+      newIndex -= 1;
+    }
+    if (oldIndex == newIndex ||
+        oldIndex < 0 ||
+        oldIndex >= currentFiltered.length ||
+        newIndex < 0 ||
+        newIndex >= currentFiltered.length) {
+      return;
+    }
+
+    final movedItem = currentFiltered[oldIndex];
+    final movedId = (movedItem["_realId"] as int?) ?? (movedItem["id"] as int?);
+    final movedDone = (movedItem["is_done"] == true) &&
+        !_celebratingIds.contains(movedItem["id"]);
+
+    // 找出同状态分组的有效索引范围（进行中在上，已完成在下）
+    final sameGroupIndices = <int>[];
+    for (int i = 0; i < currentFiltered.length; i++) {
+      final itemDone = (currentFiltered[i]["is_done"] == true) &&
+          !_celebratingIds.contains(currentFiltered[i]["id"]);
+      if (itemDone == movedDone) {
+        sameGroupIndices.add(i);
+      }
+    }
+    if (sameGroupIndices.isEmpty) return;
+
+    // 检测是否把“未完成”拖进“已完成”区域，或把“已完成”拖到“未完成”上方
+    final isCrossGroup =
+        newIndex < sameGroupIndices.first || newIndex > sameGroupIndices.last;
+
+    if (isCrossGroup) {
+      unawaited(HapticEngine.instance.lightTap());
+      showGoldenToast(
+        context,
+        "不能跨状态混排",
+        movedDone ? "已完成的待办不能排到未完成上方哦" : "未完成的待办不能排到已完成下方哦",
+      );
+
+      if (movedId == null) return;
+
+      final rowPitch = _measureAverageRowPitch(currentFiltered.length);
+
+      // 阶段 1：先让 3D 代理卡片在松手槽位平稳落地（260ms），避免代理消失瞬间出现空位断层
+      final previewList = List<TodoItem>.from(currentFiltered);
+      final dragged = previewList.removeAt(oldIndex);
+      previewList.insert(newIndex, dragged);
+
+      final previewIds = <int>[];
+      for (final row in previewList) {
+        final id = (row["_realId"] as int?) ?? (row["id"] as int?);
+        if (id != null && !previewIds.contains(id)) {
+          previewIds.add(id);
+        }
+      }
+
+      _snapBackTimer?.cancel();
+      _clearReturnStateTimer?.cancel();
+      setState(() {
+        _enableEntranceAnim = false;
+        _returningLeaderId = movedId;
+        _tempPreviewOrderIds = previewIds;
+      });
+
+      // 阶段 2：代理卡片落地后，同时在 initState 与 didUpdateWidget 注入起始位移，启动 700ms 肉眼可见平移动画
+      _snapBackTimer = Timer(const Duration(milliseconds: 260), () {
+        if (!mounted) return;
+
+        _returnBatchSeed++;
+        final batchToken = _returnBatchSeed;
+        final nextOffsets = <int, double>{};
+        final nextTokens = <int, int>{};
+
+        nextOffsets[movedId] = (newIndex - oldIndex) * rowPitch;
+        nextTokens[movedId] = batchToken;
+
+        if (oldIndex < newIndex) {
+          for (int k = oldIndex; k < newIndex; k++) {
+            final row = previewList[k];
+            final rId = (row["_realId"] as int?) ?? (row["id"] as int?);
+            if (rId != null) {
+              nextOffsets[rId] = -rowPitch;
+              nextTokens[rId] = batchToken;
+            }
+          }
+        } else {
+          for (int k = newIndex + 1; k <= oldIndex; k++) {
+            final row = previewList[k];
+            final rId = (row["_realId"] as int?) ?? (row["id"] as int?);
+            if (rId != null) {
+              nextOffsets[rId] = rowPitch;
+              nextTokens[rId] = batchToken;
+            }
+          }
+        }
+
+        setState(() {
+          _tempPreviewOrderIds = null;
+          _returnSlideOffsets
+            ..clear()
+            ..addAll(nextOffsets);
+          _returnSlideTokens.addAll(nextTokens);
+        });
+
+        // 动画播放完毕后清理高亮与偏移缓存
+        _clearReturnStateTimer = Timer(const Duration(milliseconds: 760), () {
+          if (!mounted) return;
+          setState(() {
+            _returningLeaderId = null;
+            _returnSlideOffsets.clear();
+          });
+        });
+      });
+      return;
+    }
+
+    // 正常同状态分组内的重排
+    final reordered = List<TodoItem>.from(currentFiltered);
+    final dragged = reordered.removeAt(oldIndex);
+    reordered.insert(newIndex, dragged);
+
+    final reorderedIds = <int>[];
+    for (final row in reordered) {
+      final id = (row["_realId"] as int?) ?? (row["id"] as int?);
+      if (id != null && !reorderedIds.contains(id)) {
+        reorderedIds.add(id);
+      }
+    }
+
+    // 合并保留当前筛选视图外（如仅看“进行中”时被隐藏的“已完成”项）的既有顺序
+    final mergedOrder = <int>[];
+    final reorderedSet = reorderedIds.toSet();
+    for (final id in _customOrderIds) {
+      if (!reorderedSet.contains(id)) {
+        mergedOrder.add(id);
+      }
+    }
+    mergedOrder.insertAll(0, reorderedIds);
+
+    HapticFeedback.lightImpact();
+    setState(() {
+      _enableEntranceAnim = false;
+      _tempPreviewOrderIds = null;
+      _returningLeaderId = null;
+      _returnSlideOffsets.clear();
+      _customOrderIds = mergedOrder;
+    });
+    unawaited(_saveCustomOrder());
+  }
 
   bool _onListScroll(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
@@ -75,26 +317,32 @@ class _TodoPageState extends State< TodoPage > {
   }
 
   // 本地乐观状态缓存 + 防抖与版本锁（防止连点导致状态回跳）
-  final Map< int, bool > _optimisticDone = {};
-  final Map< int, Map< String, dynamic > > _optimisticEdits = {};
-  final Set< int > _inFlightEditIds = {};
-  final Map< int, Timer > _toggleDebounceTimers = {};
-  final Map< int, int > _toggleVersions = {};
-  final Set< int > _inFlightToggleIds = {};
-  final Set< int > _deletingIds = {};
-  final Set< int > _optimisticDeleted = {};
-  final Set< int > _autoCleanedIds = {};
-  final List< TodoItem > _optimisticAdded = [];
+  final Map<int, bool> _optimisticDone = {};
+  final Map<int, Map<String, dynamic>> _optimisticEdits = {};
+  final Set<int> _inFlightEditIds = {};
+  final Map<int, Timer> _toggleDebounceTimers = {};
+  final Map<int, int> _toggleVersions = {};
+  final Set<int> _inFlightToggleIds = {};
+  final Set<int> _deletingIds = {};
+  final Set<int> _optimisticDeleted = {};
+  final Set<int> _autoCleanedIds = {};
+  final List<TodoItem> _optimisticAdded = [];
+  // 保持临时条目与云端真实 ID 的组件 Key 一致，消除保存后二次入场闪烁
+  final Map<int, String> _realIdToStableKey = {};
   int _tempIdSeed = -1;
 
   // 刚点击完成的条目短暂停留原位（480ms），让用户完整看到礼花与划线动画后再沉底排序
-  final Set< int > _celebratingIds = {};
-  final Map< int, Timer > _celebrateTimers = {};
+  final Set<int> _celebratingIds = {};
+  final Map<int, Timer> _celebrateTimers = {};
 
-  String get _partnerName => widget.settings.userRole == "tong" ? "成员B" : "成员A";
+  String get _partnerName =>
+      AuthSpaceService.instance.partnerNickname ?? "搭档";
 
   @override
   void dispose() {
+    _entranceGuardTimer?.cancel();
+    _snapBackTimer?.cancel();
+    _clearReturnStateTimer?.cancel();
     for (final timer in _toggleDebounceTimers.values) {
       timer.cancel();
     }
@@ -103,17 +351,19 @@ class _TodoPageState extends State< TodoPage > {
       timer.cancel();
     }
     _celebrateTimers.clear();
+    _listScrollCtrl.dispose();
     _inputCtrl.dispose();
     super.dispose();
   }
 
   bool _isToggleLocked(int id) {
-    return _toggleDebounceTimers.containsKey(id) || _inFlightToggleIds.contains(id);
+    return _toggleDebounceTimers.containsKey(id) ||
+        _inFlightToggleIds.contains(id);
   }
 
-  List< TodoItem > get _effectiveMyRows {
-    final result = < TodoItem >[];
-    final existingIds = < int >{};
+  List<TodoItem> get _effectiveMyRows {
+    final result = <TodoItem>[];
+    final existingIds = <int>{};
 
     for (final raw in widget.myRows) {
       if ((raw["source"] ?? "todo").toString() == "schedule") continue;
@@ -122,7 +372,10 @@ class _TodoPageState extends State< TodoPage > {
 
       if (_optimisticDeleted.contains(id)) continue;
 
-      var merged = Map< String, dynamic >.from(raw);
+      var merged = Map<String, dynamic>.from(raw);
+      if (_realIdToStableKey.containsKey(id)) {
+        merged["_stableKey"] = _realIdToStableKey[id];
+      }
 
       if (_optimisticEdits.containsKey(id)) {
         final edit = _optimisticEdits[id]!;
@@ -131,9 +384,13 @@ class _TodoPageState extends State< TodoPage > {
         final targetTitle = edit["title"];
         final targetDdl = (edit["deadline"] as num?)?.toDouble();
         final ddlMatched = (cloudDdl == null && targetDdl == null) ||
-            (cloudDdl != null && targetDdl != null && (cloudDdl - targetDdl).abs() < 1.0);
+            (cloudDdl != null &&
+                targetDdl != null &&
+                (cloudDdl - targetDdl).abs() < 1.0);
 
-        if (!_inFlightEditIds.contains(id) && cloudTitle == targetTitle && ddlMatched) {
+        if (!_inFlightEditIds.contains(id) &&
+            cloudTitle == targetTitle &&
+            ddlMatched) {
           _optimisticEdits.remove(id);
         } else {
           merged["title"] = targetTitle;
@@ -161,7 +418,7 @@ class _TodoPageState extends State< TodoPage > {
     for (final temp in _optimisticAdded) {
       final id = temp["id"] as int;
       if (_optimisticDeleted.contains(id)) continue;
-      final copy = Map< String, dynamic >.from(temp);
+      final copy = Map<String, dynamic>.from(temp);
       if (_optimisticEdits.containsKey(id)) {
         copy["title"] = _optimisticEdits[id]!["title"];
         copy["deadline"] = _optimisticEdits[id]!["deadline"];
@@ -175,14 +432,38 @@ class _TodoPageState extends State< TodoPage > {
     return result;
   }
 
-  /// 排序规则：未完成（含刚完成正在播放庆祝动画的项）优先 -> 有截止时间优先 -> 截止时间越近越靠前
+  /// 排序规则：未完成优先 -> 用户手动拖拽顺序优先 -> 默认截止时间与创建时间顺序
   int _compareTodoPriority(TodoItem a, TodoItem b) {
+    // 若正处于跨状态松手瞬间的短暂落位缓冲（前 260ms），按缓冲序排列以承接 3D 代理卡片
+    if (!_isPartnerScope && _tempPreviewOrderIds != null) {
+      final aResolved = (a["_realId"] as int?) ?? (a["id"] as int?) ?? 0;
+      final bResolved = (b["_realId"] as int?) ?? (b["id"] as int?) ?? 0;
+      final aIdx = _tempPreviewOrderIds!.indexOf(aResolved);
+      final bIdx = _tempPreviewOrderIds!.indexOf(bResolved);
+      if (aIdx != -1 && bIdx != -1) {
+        return aIdx.compareTo(bIdx);
+      }
+    }
+
     final aId = (a["id"] as int?) ?? 0;
     final bId = (b["id"] as int?) ?? 0;
     final aDone = (a["is_done"] == true) && !_celebratingIds.contains(aId);
     final bDone = (b["is_done"] == true) && !_celebratingIds.contains(bId);
     if (aDone != bDone) {
       return aDone ? 1 : -1;
+    }
+
+    // 仅在查看“我的待办”时应用本地自定义拖拽顺序
+    if (!_isPartnerScope && _customOrderIds.isNotEmpty) {
+      final aRank = _customOrderIndex(a);
+      final bRank = _customOrderIndex(b);
+      if (aRank != -1 && bRank != -1) {
+        return aRank.compareTo(bRank);
+      }
+      // 尚未参与过排序的新建待办默认置顶展示，方便立即看到
+      if (aRank != -1 || bRank != -1) {
+        return aRank == -1 ? -1 : 1;
+      }
     }
 
     final aRawDdl = a["deadline"];
@@ -240,15 +521,15 @@ class _TodoPageState extends State< TodoPage > {
 
   bool _isOverdue(TodoItem row) {
     if (row["is_done"] == true) return false;
-    // 若开启“未完成待办次日顺延”，前一天及更早的待办视为顺延至今日处理，不标红逾期
     if (_isCarriedOverToday(row)) return false;
     final rawDdl = row["deadline"];
     if (rawDdl == null) return false;
     final ts = (rawDdl as num).toDouble();
-    return ts > 0 && DateTime.now().millisecondsSinceEpoch > (ts * 1000).round();
+    return ts > 0 &&
+        DateTime.now().millisecondsSinceEpoch > (ts * 1000).round();
   }
 
-  Future< void > _pickDdl() async {
+  Future<void> _pickDdl() async {
     final now = DateTime.now();
     final d = await showDatePicker(
       context: context,
@@ -267,14 +548,15 @@ class _TodoPageState extends State< TodoPage > {
     });
   }
 
-  Future< void > _showEditDialog(TodoItem row) async {
-    final editCtrl = TextEditingController(text: (row["title"] ?? "").toString());
+  Future<void> _showEditDialog(TodoItem row) async {
+    final editCtrl =
+    TextEditingController(text: (row["title"] ?? "").toString());
     final rawDdl = row["deadline"];
     DateTime? editingDdl = (rawDdl is num && rawDdl > 0)
         ? DateTime.fromMillisecondsSinceEpoch((rawDdl.toDouble() * 1000).round())
         : null;
 
-    final saved = await showGeneralDialog< bool >(
+    final saved = await showGeneralDialog<bool>(
       context: context,
       barrierDismissible: true,
       barrierLabel: "关闭",
@@ -284,7 +566,7 @@ class _TodoPageState extends State< TodoPage > {
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween< double >(begin: 0.90, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -314,7 +596,8 @@ class _TodoPageState extends State< TodoPage > {
                   ),
                   const SizedBox(height: 14),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
                       color: const Color(0xFF0284C7).withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
@@ -324,15 +607,20 @@ class _TodoPageState extends State< TodoPage > {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.alarm, size: 17, color: Color(0xFF0284C7)),
+                            const Icon(Icons.alarm,
+                                size: 17, color: Color(0xFF0284C7)),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 ddlLabel,
                                 style: TextStyle(
                                   fontSize: 13,
-                                  color: editingDdl != null ? const Color(0xFF0284C7) : Colors.grey,
-                                  fontWeight: editingDdl != null ? FontWeight.w600 : FontWeight.normal,
+                                  color: editingDdl != null
+                                      ? const Color(0xFF0284C7)
+                                      : Colors.grey,
+                                  fontWeight: editingDdl != null
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
                                 ),
                               ),
                             ),
@@ -344,29 +632,39 @@ class _TodoPageState extends State< TodoPage > {
                           children: [
                             if (editingDdl != null)
                               TextButton(
-                                onPressed: () => setDialogState(() => editingDdl = null),
-                                child: const Text("清除时间", style: TextStyle(color: Colors.redAccent)),
+                                onPressed: () =>
+                                    setDialogState(() => editingDdl = null),
+                                child: const Text("清除时间",
+                                    style: TextStyle(color: Colors.redAccent)),
                               ),
                             TextButton(
                               onPressed: () async {
                                 final now = DateTime.now();
                                 final d = await showDatePicker(
                                   context: ctx,
-                                  initialDate: editingDdl ?? now.add(const Duration(days: 1)),
-                                  firstDate: now.subtract(const Duration(days: 365)),
-                                  lastDate: now.add(const Duration(days: 365 * 3)),
+                                  initialDate: editingDdl ??
+                                      now.add(const Duration(days: 1)),
+                                  firstDate:
+                                  now.subtract(const Duration(days: 365)),
+                                  lastDate:
+                                  now.add(const Duration(days: 365 * 3)),
                                 );
                                 if (d == null || !ctx.mounted) return;
                                 final initT = editingDdl != null
-                                    ? TimeOfDay(hour: editingDdl!.hour, minute: editingDdl!.minute)
+                                    ? TimeOfDay(
+                                    hour: editingDdl!.hour,
+                                    minute: editingDdl!.minute)
                                     : const TimeOfDay(hour: 22, minute: 0);
-                                final t = await showTimePicker(context: ctx, initialTime: initT);
+                                final t = await showTimePicker(
+                                    context: ctx, initialTime: initT);
                                 if (t == null) return;
                                 setDialogState(() {
-                                  editingDdl = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+                                  editingDdl = DateTime(
+                                      d.year, d.month, d.day, t.hour, t.minute);
                                 });
                               },
-                              child: Text(editingDdl == null ? "设置时间" : "选择日期时间"),
+                              child:
+                              Text(editingDdl == null ? "设置时间" : "选择日期时间"),
                             ),
                           ],
                         ),
@@ -377,7 +675,9 @@ class _TodoPageState extends State< TodoPage > {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("取消")),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text("取消")),
               FilledButton(
                 onPressed: () {
                   if (editCtrl.text.trim().isEmpty) return;
@@ -396,11 +696,14 @@ class _TodoPageState extends State< TodoPage > {
 
     if (saved != true || newTitle.isEmpty) return;
 
-    final newDlTs = editingDdl != null ? editingDdl!.millisecondsSinceEpoch / 1000.0 : null;
+    final newDlTs = editingDdl != null
+        ? editingDdl!.millisecondsSinceEpoch / 1000.0
+        : null;
     await _commitEditTodo(row, newTitle, newDlTs);
   }
 
-  Future< void > _commitEditTodo(TodoItem row, String newTitle, double? newDlTs) async {
+  Future<void> _commitEditTodo(
+      TodoItem row, String newTitle, double? newDlTs) async {
     final id = row["id"] as int;
     final prevEdit = _optimisticEdits[id];
 
@@ -420,7 +723,8 @@ class _TodoPageState extends State< TodoPage > {
 
     _inFlightEditIds.add(targetId);
     try {
-      await widget.cloud.updateTodo(targetId, title: newTitle, deadline: newDlTs);
+      await widget.cloud
+          .updateTodo(targetId, title: newTitle, deadline: newDlTs);
       _inFlightEditIds.remove(targetId);
       unawaited(widget.onRefresh());
     } catch (_) {
@@ -437,16 +741,20 @@ class _TodoPageState extends State< TodoPage > {
     }
   }
 
-  Future< void > _addTodo() async {
+  Future<void> _addTodo() async {
     final title = _inputCtrl.text.trim();
     if (title.isEmpty) return;
 
     unawaited(HapticEngine.instance.lightTap());
     _inputCtrl.clear();
-    final dlTs = _selectedDdl != null ? _selectedDdl!.millisecondsSinceEpoch / 1000.0 : null;
+    final dlTs = _selectedDdl != null
+        ? _selectedDdl!.millisecondsSinceEpoch / 1000.0
+        : null;
     final tempId = _tempIdSeed--;
-    final tempRow = < String, dynamic >{
+    final stableKey = "temp_$tempId";
+    final tempRow = <String, dynamic>{
       "id": tempId,
+      "_stableKey": stableKey,
       "owner": widget.settings.userRole,
       "title": title,
       "is_done": false,
@@ -468,7 +776,17 @@ class _TodoPageState extends State< TodoPage > {
       final realId = created["id"] as int?;
       if (realId != null) {
         tempRow["_realId"] = realId;
-        if (_optimisticDeleted.contains(tempId) || _deletingIds.contains(tempId)) {
+        _realIdToStableKey[realId] = stableKey;
+
+        // 若用户在接口返回前已拖拽了该临时条目，将临时 ID 替换为云端真实 ID
+        final tempRankIdx = _customOrderIds.indexOf(tempId);
+        if (tempRankIdx != -1) {
+          _customOrderIds[tempRankIdx] = realId;
+          unawaited(_saveCustomOrder());
+        }
+
+        if (_optimisticDeleted.contains(tempId) ||
+            _deletingIds.contains(tempId)) {
           unawaited(widget.cloud.deleteTodo(realId));
         } else {
           if (_optimisticEdits.containsKey(tempId)) {
@@ -483,7 +801,8 @@ class _TodoPageState extends State< TodoPage > {
           if (_optimisticDone.containsKey(tempId)) {
             final finalState = _optimisticDone[tempId]!;
             _optimisticDone[realId] = finalState;
-            unawaited(_commitToggleToCloud(realId, finalState, _toggleVersions[tempId] ?? 1));
+            unawaited(_commitToggleToCloud(
+                realId, finalState, _toggleVersions[tempId] ?? 1));
           }
         }
       }
@@ -535,16 +854,19 @@ class _TodoPageState extends State< TodoPage > {
     });
   }
 
-  Future< void > _commitToggleToCloud(int targetId, bool finalState, int version) async {
+  Future<void> _commitToggleToCloud(
+      int targetId, bool finalState, int version) async {
     _inFlightToggleIds.add(targetId);
     try {
       await widget.cloud.toggleTodo(targetId, finalState);
-      if (_toggleVersions[targetId] == version || !_toggleVersions.containsKey(targetId)) {
+      if (_toggleVersions[targetId] == version ||
+          !_toggleVersions.containsKey(targetId)) {
         _inFlightToggleIds.remove(targetId);
         unawaited(widget.onRefresh());
       }
     } catch (_) {
-      if (_toggleVersions[targetId] == version || !_toggleVersions.containsKey(targetId)) {
+      if (_toggleVersions[targetId] == version ||
+          !_toggleVersions.containsKey(targetId)) {
         _inFlightToggleIds.remove(targetId);
         if (!mounted) return;
         setState(() {
@@ -555,13 +877,13 @@ class _TodoPageState extends State< TodoPage > {
     }
   }
 
-  Future< void > _deleteTodo(TodoItem row) async {
+  Future<void> _deleteTodo(TodoItem row) async {
     final id = row["id"] as int;
     if (_deletingIds.contains(id)) return;
 
     final title = (row["title"] ?? "").toString();
 
-    final confirmed = await showGeneralDialog< bool >(
+    final confirmed = await showGeneralDialog<bool>(
       context: context,
       barrierDismissible: true,
       barrierLabel: "取消",
@@ -571,7 +893,7 @@ class _TodoPageState extends State< TodoPage > {
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween< double >(begin: 0.90, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -585,7 +907,9 @@ class _TodoPageState extends State< TodoPage > {
           ],
         ),
         content: Text(
-          title.isEmpty ? "确定要删除这条待办事项吗？删除后无法恢复。" : "确定要删除「$title」吗？删除后无法恢复。",
+          title.isEmpty
+              ? "确定要删除这条待办事项吗？删除后无法恢复。"
+              : "确定要删除「$title」吗？删除后无法恢复。",
           style: const TextStyle(fontSize: 14),
         ),
         actions: [
@@ -615,7 +939,9 @@ class _TodoPageState extends State< TodoPage > {
 
     setState(() {
       _deletingIds.add(id);
+      _customOrderIds.remove(id);
     });
+    unawaited(_saveCustomOrder());
 
     Timer(const Duration(milliseconds: 320), () {
       if (!mounted) return;
@@ -658,7 +984,7 @@ class _TodoPageState extends State< TodoPage > {
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween< double >(begin: 0.88, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.88, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -677,7 +1003,8 @@ class _TodoPageState extends State< TodoPage > {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("关闭")),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text("关闭")),
         ],
       ),
     );
@@ -697,23 +1024,36 @@ class _TodoPageState extends State< TodoPage > {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.settings,
+      listenable: Listenable.merge([widget.settings, AuthSpaceService.instance]),
       builder: (context, _) {
+        unawaited(_ensureCustomOrderLoaded());
+
+        final hasPartner = AuthSpaceService.instance.hasPartner;
+        final effectivePartnerScope = hasPartner && _isPartnerScope;
+        if (!hasPartner && _isPartnerScope) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _isPartnerScope = false);
+          });
+        }
+
         final cleanupDays = widget.settings.completedCleanupDays;
         final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
 
-        final rawSource = _isPartnerScope
-            ? widget.partnerRows.where((r) => (r["source"] ?? "todo").toString() != "schedule").toList()
+        final rawSource = effectivePartnerScope
+            ? widget.partnerRows
+            .where((r) => (r["source"] ?? "todo").toString() != "schedule")
+            .toList()
             : _effectiveMyRows;
 
-        // 关联「已办自动清理」设置：超过 7天/30天 的已完成待办自动隐藏并触发云端清理
         final sourceList = rawSource.where((r) {
           final id = (r["id"] as int?) ?? 0;
           final isDone = r["is_done"] == true;
           if (isDone && cleanupDays > 0 && !_celebratingIds.contains(id)) {
             final updatedAt = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
             if (updatedAt > 0 && (nowSec - updatedAt) > cleanupDays * 86400) {
-              if (!_isPartnerScope && !id.isNegative && !_autoCleanedIds.contains(id)) {
+              if (!effectivePartnerScope &&
+                  !id.isNegative &&
+                  !_autoCleanedIds.contains(id)) {
                 _autoCleanedIds.add(id);
                 unawaited(widget.cloud.deleteTodo(id).catchError((_) {}));
               }
@@ -723,7 +1063,8 @@ class _TodoPageState extends State< TodoPage > {
           return true;
         }).toList();
 
-        final activeForStats = sourceList.where((r) => !_deletingIds.contains(r["id"])).toList();
+        final activeForStats =
+        sourceList.where((r) => !_deletingIds.contains(r["id"])).toList();
         final total = activeForStats.length;
         final done = activeForStats.where((r) => r["is_done"] == true).length;
         final progress = total > 0 ? done / total : 0.0;
@@ -731,7 +1072,9 @@ class _TodoPageState extends State< TodoPage > {
         final filtered = sourceList.where((r) {
           final id = (r["id"] as int?) ?? 0;
           final isDone = r["is_done"] == true;
-          if (_filter == "active") return !isDone || _celebratingIds.contains(id);
+          if (_filter == "active") {
+            return !isDone || _celebratingIds.contains(id);
+          }
           if (_filter == "done") return isDone;
           return true;
         }).toList()
@@ -772,7 +1115,7 @@ class _TodoPageState extends State< TodoPage > {
                           children: [
                             VividProgressRing(
                               progress: progress,
-                              isTong: _isPartnerScope
+                              isTong: effectivePartnerScope
                                   ? widget.settings.userRole != "tong"
                                   : widget.settings.userRole == "tong",
                             ),
@@ -784,11 +1127,16 @@ class _TodoPageState extends State< TodoPage > {
                                   AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 240),
                                     child: Align(
-                                      key: ValueKey< bool >(_isPartnerScope),
+                                      key: ValueKey<bool>(effectivePartnerScope),
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        _isPartnerScope ? "$_partnerName的待办（只读）" : "科研与日常待办",
-                                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, fontFamily: "FangSong"),
+                                        effectivePartnerScope
+                                            ? "$_partnerName的待办（只读）"
+                                            : "科研与日常待办",
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -796,11 +1144,15 @@ class _TodoPageState extends State< TodoPage > {
                                   AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 220),
                                     child: Align(
-                                      key: ValueKey< String >("$done-$total"),
+                                      key: ValueKey<String>("$done-$total"),
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        total == 0 ? "暂无任务 · 下拉可手动刷新" : "已完成 $done / $total 项",
-                                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                                        total == 0
+                                            ? "暂无任务 · 下拉可手动刷新"
+                                            : "已完成 $done / $total 项",
+                                        style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: Colors.grey.shade600),
                                       ),
                                     ),
                                   ),
@@ -809,16 +1161,31 @@ class _TodoPageState extends State< TodoPage > {
                             ),
                             IconButton(
                               tooltip: "切换列表/3D块状卡片",
-                              onPressed: () => setState(() => _isGridMode = !_isGridMode),
+                              onPressed: () {
+                                if (_listScrollCtrl.hasClients &&
+                                    _listScrollCtrl.offset > 0) {
+                                  _listScrollCtrl.jumpTo(0);
+                                }
+                                widget.onScrollCollapseChanged?.call(false);
+                                setState(() {
+                                  _isPinned = false;
+                                  _isGridMode = !_isGridMode;
+                                });
+                              },
                               icon: AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 260),
-                                transitionBuilder: (child, anim) => RotationTransition(
-                                  turns: Tween< double >(begin: 0.75, end: 1.0).animate(anim),
-                                  child: FadeTransition(opacity: anim, child: child),
-                                ),
+                                transitionBuilder: (child, anim) =>
+                                    RotationTransition(
+                                      turns: Tween<double>(begin: 0.75, end: 1.0)
+                                          .animate(anim),
+                                      child: FadeTransition(
+                                          opacity: anim, child: child),
+                                    ),
                                 child: Icon(
-                                  _isGridMode ? Icons.view_list : Icons.grid_view_rounded,
-                                  key: ValueKey< bool >(_isGridMode),
+                                  _isGridMode
+                                      ? Icons.view_list
+                                      : Icons.grid_view_rounded,
+                                  key: ValueKey<bool>(_isGridMode),
                                 ),
                               ),
                             ),
@@ -830,199 +1197,289 @@ class _TodoPageState extends State< TodoPage > {
                 ),
               ),
 
-              // 2. 下方筛选栏、新建输入框与待办任务列表（向上滚动从进度条框下方滑过）
+              // 2. 下方筛选栏、新建输入框与原生 Sliver 拖拽排序列表
               Expanded(
-                child: NotificationListener< ScrollNotification >(
+                child: NotificationListener<ScrollNotification>(
                   onNotification: _onListScroll,
                   child: RefreshIndicator(
                     onRefresh: widget.onRefresh,
-                    child: ListView(
-                      padding: EdgeInsets.only(top: 2, bottom: bottomInset),
-                      children: [
-                        StaggeredEntrance(
-                          index: 1,
-                          child: Row(
-                            children: [
-                              ChoiceChip(
-                                label: const Text("我的待办"),
-                                selected: !_isPartnerScope,
-                                onSelected: (_) => setState(() => _isPartnerScope = false),
-                              ),
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text("$_partnerName的"),
-                                selected: _isPartnerScope,
-                                onSelected: (_) => setState(() => _isPartnerScope = true),
-                              ),
-                              const Spacer(),
-                              DropdownButton< String >(
-                                value: _filter,
-                                underline: const SizedBox(),
-                                items: const [
-                                  DropdownMenuItem< String >(value: "all", child: Text("全部")),
-                                  DropdownMenuItem< String >(value: "active", child: Text("进行中")),
-                                  DropdownMenuItem< String >(value: "done", child: Text("已完成")),
-                                ],
-                                onChanged: (v) => setState(() => _filter = v ?? "all"),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-
-                        if (!_isPartnerScope)
-                          RepaintBoundary(
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: GlassCard(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: TextField(
-                                            controller: _inputCtrl,
-                                            textInputAction: TextInputAction.done,
-                                            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                                            decoration: const InputDecoration(
-                                              hintText: "在我这儿记一条新待办",
-                                              border: InputBorder.none,
-                                              isDense: true,
-                                            ),
-                                            onSubmitted: (_) => _addTodo(),
-                                          ),
+                    child: CustomScrollView(
+                      controller: _listScrollCtrl,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Column(
+                              children: [
+                                StaggeredEntrance(
+                                  index: 1,
+                                  child: Row(
+                                    children: [
+                                      ChoiceChip(
+                                        label: const Text("我的待办"),
+                                        selected: !effectivePartnerScope,
+                                        onSelected: (_) => setState(
+                                                () => _isPartnerScope = false),
+                                      ),
+                                      if (hasPartner) ...[
+                                        const SizedBox(width: 8),
+                                        ChoiceChip(
+                                          label: Text("$_partnerName的"),
+                                          selected: effectivePartnerScope,
+                                          onSelected: (_) => setState(
+                                                  () => _isPartnerScope = true),
                                         ),
-                                        IconButton(
-                                          tooltip: _selectedDdl == null ? "设置截止时间" : "修改截止时间",
-                                          icon: Icon(
-                                            Icons.alarm,
-                                            color: _selectedDdl != null ? const Color(0xFF0284C7) : Colors.grey,
-                                          ),
-                                          onPressed: _pickDdl,
-                                        ),
-                                        SciFiButton(text: "添加", icon: Icons.add, isPrimary: true, onPressed: _addTodo),
                                       ],
-                                    ),
-                                    if (_selectedDdl != null)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 6),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF0284C7).withValues(alpha: 0.14),
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color: const Color(0xFF0284C7).withValues(alpha: 0.45),
-                                              width: 1,
+                                      const Spacer(),
+                                      DropdownButton<String>(
+                                        value: _filter,
+                                        underline: const SizedBox(),
+                                        items: const [
+                                          DropdownMenuItem<String>(
+                                              value: "all", child: Text("全部")),
+                                          DropdownMenuItem<String>(
+                                              value: "active",
+                                              child: Text("进行中")),
+                                          DropdownMenuItem<String>(
+                                              value: "done",
+                                              child: Text("已完成")),
+                                        ],
+                                        onChanged: (v) => setState(
+                                                () => _filter = v ?? "all"),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                if (!effectivePartnerScope)
+                                  RepaintBoundary(
+                                    child: Padding(
+                                      padding:
+                                      const EdgeInsets.only(bottom: 12),
+                                      child: GlassCard(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 8),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: TextField(
+                                                    controller: _inputCtrl,
+                                                    textInputAction:
+                                                    TextInputAction.done,
+                                                    onTapOutside: (_) =>
+                                                        FocusManager.instance
+                                                            .primaryFocus
+                                                            ?.unfocus(),
+                                                    decoration:
+                                                    const InputDecoration(
+                                                      hintText: "在我这儿记一条新待办",
+                                                      border: InputBorder.none,
+                                                      isDense: true,
+                                                    ),
+                                                    onSubmitted: (_) =>
+                                                        _addTodo(),
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  tooltip: _selectedDdl == null
+                                                      ? "设置截止时间"
+                                                      : "修改截止时间",
+                                                  icon: Icon(
+                                                    Icons.alarm,
+                                                    color: _selectedDdl != null
+                                                        ? const Color(
+                                                        0xFF0284C7)
+                                                        : Colors.grey,
+                                                  ),
+                                                  onPressed: _pickDdl,
+                                                ),
+                                                SciFiButton(
+                                                    text: "添加",
+                                                    icon: Icons.add,
+                                                    isPrimary: true,
+                                                    onPressed: _addTodo),
+                                              ],
                                             ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.event_available, size: 15, color: Color(0xFF0284C7)),
-                                              const SizedBox(width: 6),
-                                              GestureDetector(
-                                                onTap: _pickDdl,
-                                                child: Text(
-                                                  "截止时间：$selectedDdlText（点击修改）",
-                                                  style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: Color(0xFF0284C7),
+                                            if (_selectedDdl != null)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    top: 6),
+                                                child: Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 5),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                    const Color(0xFF0284C7)
+                                                        .withValues(
+                                                        alpha: 0.14),
+                                                    borderRadius:
+                                                    BorderRadius.circular(
+                                                        8),
+                                                    border: Border.all(
+                                                      color: const Color(
+                                                          0xFF0284C7)
+                                                          .withValues(
+                                                          alpha: 0.45),
+                                                      width: 1,
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                    MainAxisSize.min,
+                                                    children: [
+                                                      const Icon(
+                                                          Icons.event_available,
+                                                          size: 15,
+                                                          color: Color(
+                                                              0xFF0284C7)),
+                                                      const SizedBox(width: 6),
+                                                      GestureDetector(
+                                                        onTap: _pickDdl,
+                                                        child: Text(
+                                                          "截止时间：$selectedDdlText（点击修改）",
+                                                          style:
+                                                          const TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                            FontWeight.w600,
+                                                            color: Color(
+                                                                0xFF0284C7),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      GestureDetector(
+                                                        onTap: () => setState(
+                                                                () => _selectedDdl =
+                                                            null),
+                                                        child: const Icon(
+                                                            Icons.cancel,
+                                                            size: 16,
+                                                            color: Color(
+                                                                0xFF0284C7)),
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
                                               ),
-                                              const SizedBox(width: 8),
-                                              GestureDetector(
-                                                onTap: () => setState(() => _selectedDdl = null),
-                                                child: const Icon(Icons.cancel, size: 16, color: Color(0xFF0284C7)),
-                                              ),
-                                            ],
-                                          ),
+                                          ],
                                         ),
                                       ),
-                                  ],
-                                ),
-                              ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, anim) {
-                            return FadeTransition(
-                              opacity: anim,
-                              child: SlideTransition(
-                                position: Tween< Offset >(
-                                  begin: const Offset(0.0, 0.03),
-                                  end: Offset.zero,
-                                ).animate(anim),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: _isGridMode
-                              ? GridView.builder(
-                            key: ValueKey< String >("grid-$_isPartnerScope-$_filter"),
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: MediaQuery.sizeOf(context).width >= 720 ? 3 : 2,
+                        ),
+                        if (_isGridMode)
+                          SliverGrid(
+                            gridDelegate:
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount:
+                              MediaQuery.sizeOf(context).width >= 720
+                                  ? 3
+                                  : 2,
                               crossAxisSpacing: 10,
                               mainAxisSpacing: 10,
                               childAspectRatio: 1.35,
                             ),
+                            delegate: SliverChildBuilderDelegate(
+                                  (ctx, i) {
+                                final row = filtered[i];
+                                final rowId = (row["id"] as int?) ?? 0;
+                                final stableKey = row["_stableKey"] ?? rowId;
+                                return RepaintBoundary(
+                                  key: ValueKey<Object>("grid-item-$stableKey"),
+                                  child: StaggeredEntrance(
+                                    index: i,
+                                    child: _TiltBlockCard(
+                                      row: row,
+                                      ddlText: _formatDeadline(row["deadline"]),
+                                      overdue: _isOverdue(row),
+                                      carriedOver: _isCarriedOverToday(row),
+                                      readonly: effectivePartnerScope,
+                                      isDeleting: _deletingIds.contains(rowId),
+                                      onToggle: (done) =>
+                                          _toggleTodo(row, done),
+                                      onEdit: () => _showEditDialog(row),
+                                      onDelete: () => _deleteTodo(row),
+                                    ),
+                                  ),
+                                );
+                              },
+                              childCount: filtered.length,
+                            ),
+                          )
+                        else
+                          SliverReorderableList(
+                            key: _reorderSliverKey,
+                            onReorderStart: (_) {
+                              HapticFeedback.mediumImpact();
+                              _snapBackTimer?.cancel();
+                              _clearReturnStateTimer?.cancel();
+                              if (_enableEntranceAnim ||
+                                  _tempPreviewOrderIds != null ||
+                                  _returnSlideOffsets.isNotEmpty) {
+                                setState(() {
+                                  _enableEntranceAnim = false;
+                                  _tempPreviewOrderIds = null;
+                                  _returningLeaderId = null;
+                                  _returnSlideOffsets.clear();
+                                });
+                              }
+                            },
+                            onReorder: (oldIndex, newIndex) =>
+                                _onReorderTodos(filtered, oldIndex, newIndex),
+                            proxyDecorator: (child, index, animation) {
+                              return _3DDragProxyCard(
+                                animation: animation,
+                                child: child,
+                              );
+                            },
                             itemCount: filtered.length,
                             itemBuilder: (ctx, i) {
                               final row = filtered[i];
-                              final rowId = (row["id"] as int?) ?? 0;
+                              final resolvedId = (row["_realId"] as int?) ??
+                                  (row["id"] as int?) ??
+                                  0;
+                              final stableKey = row["_stableKey"] ?? row["id"];
+
                               return RepaintBoundary(
-                                key: ValueKey< Object >("grid-item-$rowId"),
-                                child: StaggeredEntrance(
+                                key: ValueKey<Object>("list-item-$stableKey"),
+                                child: _TodoListRow(
+                                  row: row,
                                   index: i,
-                                  child: _TiltBlockCard(
-                                    row: row,
-                                    ddlText: _formatDeadline(row["deadline"]),
-                                    overdue: _isOverdue(row),
-                                    carriedOver: _isCarriedOverToday(row),
-                                    readonly: _isPartnerScope,
-                                    isDeleting: _deletingIds.contains(rowId),
-                                    onToggle: (done) => _toggleTodo(row, done),
-                                    onEdit: () => _showEditDialog(row),
-                                    onDelete: () => _deleteTodo(row),
-                                  ),
+                                  animateEntrance: _enableEntranceAnim,
+                                  returnOffsetDy:
+                                  _returnSlideOffsets[resolvedId] ?? 0.0,
+                                  returnToken:
+                                  _returnSlideTokens[resolvedId] ?? 0,
+                                  isReturningLeader:
+                                  _returningLeaderId == resolvedId,
+                                  ddlText: _formatDeadline(row["deadline"]),
+                                  overdue: _isOverdue(row),
+                                  carriedOver: _isCarriedOverToday(row),
+                                  readonly: effectivePartnerScope,
+                                  isDeleting: _deletingIds.contains(row["id"]),
+                                  onToggle: (done) => _toggleTodo(row, done),
+                                  onEdit: () => _showEditDialog(row),
+                                  onDelete: () => _deleteTodo(row),
                                 ),
                               );
                             },
-                          )
-                              : Column(
-                            key: ValueKey< String >("list-$_isPartnerScope-$_filter"),
-                            children: [
-                              for (int i = 0; i < filtered.length; i++)
-                                RepaintBoundary(
-                                  key: ValueKey< Object >("list-item-${filtered[i]["id"]}"),
-                                  child: _TodoListRow(
-                                    row: filtered[i],
-                                    index: i,
-                                    ddlText: _formatDeadline(filtered[i]["deadline"]),
-                                    overdue: _isOverdue(filtered[i]),
-                                    carriedOver: _isCarriedOverToday(filtered[i]),
-                                    readonly: _isPartnerScope,
-                                    isDeleting: _deletingIds.contains(filtered[i]["id"]),
-                                    onToggle: (done) => _toggleTodo(filtered[i], done),
-                                    onEdit: () => _showEditDialog(filtered[i]),
-                                    onDelete: () => _deleteTodo(filtered[i]),
-                                  ),
-                                ),
-                            ],
                           ),
-                        ),
-                        Builder(
-                          builder: (ctx) => SizedBox(height: MediaQuery.viewInsetsOf(ctx).bottom),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: bottomInset +
+                                MediaQuery.viewInsetsOf(context).bottom,
+                          ),
                         ),
                       ],
                     ),
@@ -1037,10 +1494,14 @@ class _TodoPageState extends State< TodoPage > {
   }
 }
 
-/// 条式待办卡片：自带弹性对勾、礼花粒子爆发、翠绿流光扫过、左至右动态划线 + 侧滑折叠删除退场
+/// 条式待办卡片：自带左侧长按拖拽竖条、跨状态归位肉眼可见平移动画、弹性对勾、礼花粒子爆发、翠绿流光扫过、动态划线 + 折叠删除退场
 class _TodoListRow extends StatefulWidget {
   final TodoItem row;
   final int index;
+  final bool animateEntrance;
+  final double returnOffsetDy;
+  final int returnToken;
+  final bool isReturningLeader;
   final String ddlText;
   final bool overdue;
   final bool carriedOver;
@@ -1048,11 +1509,15 @@ class _TodoListRow extends StatefulWidget {
   final bool isDeleting;
   final void Function(bool) onToggle;
   final VoidCallback onEdit;
-  final Future< void > Function() onDelete;
+  final Future<void> Function() onDelete;
 
   const _TodoListRow({
     required this.row,
     required this.index,
+    this.animateEntrance = false,
+    this.returnOffsetDy = 0.0,
+    this.returnToken = 0,
+    this.isReturningLeader = false,
     required this.ddlText,
     required this.overdue,
     this.carriedOver = false,
@@ -1064,12 +1529,16 @@ class _TodoListRow extends StatefulWidget {
   });
 
   @override
-  State< _TodoListRow > createState() => _TodoListRowState();
+  State<_TodoListRow> createState() => _TodoListRowState();
 }
 
-class _TodoListRowState extends State< _TodoListRow > with TickerProviderStateMixin {
+class _TodoListRowState extends State<_TodoListRow>
+    with TickerProviderStateMixin {
   late final AnimationController _completeCtrl;
   late final AnimationController _deleteCtrl;
+  late final AnimationController _returnCtrl;
+  double _startReturnDy = 0.0;
+  bool _isLeaderSlide = false;
 
   @override
   void initState() {
@@ -1085,6 +1554,18 @@ class _TodoListRowState extends State< _TodoListRow > with TickerProviderStateMi
       duration: const Duration(milliseconds: 300),
       value: widget.isDeleting ? 1.0 : 0.0,
     );
+    _returnCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+      value: 1.0,
+    );
+
+    // 若组件在列表重排还原时重新创建，立即从偏移位置起步播放平滑归位动画
+    if (widget.returnOffsetDy.abs() > 0.5) {
+      _startReturnDy = widget.returnOffsetDy;
+      _isLeaderSlide = widget.isReturningLeader;
+      _returnCtrl.forward(from: 0.0);
+    }
   }
 
   @override
@@ -1103,157 +1584,237 @@ class _TodoListRowState extends State< _TodoListRow > with TickerProviderStateMi
     } else if (oldWidget.isDeleting && !widget.isDeleting) {
       _deleteCtrl.reverse();
     }
+
+    if (widget.returnToken != oldWidget.returnToken &&
+        widget.returnOffsetDy.abs() > 0.5) {
+      _startReturnDy = widget.returnOffsetDy;
+      _isLeaderSlide = widget.isReturningLeader;
+      _returnCtrl.forward(from: 0.0);
+    }
   }
 
   @override
   void dispose() {
     _completeCtrl.dispose();
     _deleteCtrl.dispose();
+    _returnCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final isDone = widget.row["is_done"] == true;
+    final canDrag = !widget.readonly && !widget.isDeleting;
 
-    return StaggeredEntrance(
-      index: widget.index,
-      child: AnimatedBuilder(
-        animation: _deleteCtrl,
-        builder: (context, child) {
-          final dt = CurvedAnimation(parent: _deleteCtrl, curve: Curves.easeInOutCubic).value;
-          final heightFactor = (1.0 - dt).clamp(0.0, 1.0);
-          final opacity = (1.0 - dt * 1.25).clamp(0.0, 1.0);
-          final scale = 1.0 - dt * 0.08;
-          final slideX = dt * 0.16;
+    final content = AnimatedBuilder(
+      animation: Listenable.merge([_deleteCtrl, _returnCtrl]),
+      builder: (context, child) {
+        final dt =
+            CurvedAnimation(parent: _deleteCtrl, curve: Curves.easeInOutCubic)
+                .value;
+        final heightFactor = (1.0 - dt).clamp(0.0, 1.0);
+        final opacity = (1.0 - dt * 1.25).clamp(0.0, 1.0);
+        final scale = 1.0 - dt * 0.08;
+        final slideX = dt * 0.16;
 
-          return ClipRect(
-            child: Align(
-              alignment: Alignment.topCenter,
-              heightFactor: heightFactor,
-              child: Opacity(
-                opacity: opacity,
-                child: FractionalTranslation(
-                  translation: Offset(slideX, 0.0),
-                  child: Transform.scale(
-                    scale: scale,
-                    child: child,
+        final retT =
+            CurvedAnimation(parent: _returnCtrl, curve: Curves.easeInOutCubic)
+                .value;
+        final remaining = 1.0 - retT;
+        final currentReturnDy = _startReturnDy * remaining;
+        final isSlidingBack = _isLeaderSlide && remaining > 0.002;
+        final leaderScale = isSlidingBack ? (1.0 + 0.025 * remaining) : 1.0;
+
+        return Transform.translate(
+          offset: Offset(0.0, currentReturnDy),
+          child: Transform.scale(
+            scale: leaderScale,
+            child: ClipRect(
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: heightFactor,
+                child: Opacity(
+                  opacity: opacity,
+                  child: FractionalTranslation(
+                    translation: Offset(slideX, 0.0),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Stack(
+                        children: [
+                          child!,
+                          if (isSlidingBack)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: 0,
+                              bottom: 10,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: const Color(0xFF0284C7).withValues(
+                                          alpha: 0.78 * remaining),
+                                      width: 1.6,
+                                    ),
+                                    color: const Color(0xFF38BDF8).withValues(
+                                        alpha: 0.12 * remaining),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          );
-        },
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: SpringPressWrapper(
-            pressedScale: 0.985,
-            onTap: (widget.readonly || widget.isDeleting) ? null : widget.onEdit,
-            child: AnimatedBuilder(
-              animation: _completeCtrl,
-              builder: (context, child) {
-                final t = _completeCtrl.value;
-                final popScale = t > 0 && t < 1.0
-                    ? 1.0 + math.sin(t * math.pi) * 0.018
-                    : 1.0;
-                return Transform.scale(
-                  scale: popScale,
-                  child: _CompletionShimmerSweep(
-                    progress: t,
-                    child: child!,
-                  ),
-                );
-              },
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 280),
-                opacity: isDone ? 0.74 : 1.0,
-                child: GlassCard(
-                  showAccentBar: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  child: Row(
-                    children: [
-                      _AnimatedCelebrationCheck(
-                        isDone: isDone,
-                        readonly: widget.readonly || widget.isDeleting,
-                        progress: _completeCtrl,
-                        onTap: () => widget.onToggle(!isDone),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _AnimatedStrikeText(
-                              text: (widget.row["title"] ?? "").toString(),
-                              progress: _completeCtrl,
-                              isDone: isDone,
-                              baseStyle: const TextStyle(fontSize: 14, height: 1.35),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: SpringPressWrapper(
+          pressedScale: 0.985,
+          onTap: (widget.readonly || widget.isDeleting) ? null : widget.onEdit,
+          child: AnimatedBuilder(
+            animation: _completeCtrl,
+            builder: (context, child) {
+              final t = _completeCtrl.value;
+              final popScale = t > 0 && t < 1.0
+                  ? 1.0 + math.sin(t * math.pi) * 0.018
+                  : 1.0;
+              return Transform.scale(
+                scale: popScale,
+                child: _CompletionShimmerSweep(
+                  progress: t,
+                  child: child!,
+                ),
+              );
+            },
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 280),
+              opacity: isDone ? 0.74 : 1.0,
+              child: GlassCard(
+                showAccentBar: widget.readonly,
+                padding:
+                EdgeInsets.fromLTRB(widget.readonly ? 10 : 4, 8, 10, 8),
+                child: Row(
+                  children: [
+                    // 最左侧竖向拖拽握把（长按拎起调整待办顺序）
+                    if (!widget.readonly)
+                      ReorderableDelayedDragStartListener(
+                        index: widget.index,
+                        enabled: canDrag,
+                        child: Container(
+                          width: 24,
+                          height: 42,
+                          alignment: Alignment.center,
+                          color: Colors.transparent,
+                          child: Container(
+                            width: 4,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: isDone
+                                  ? Colors.grey.withValues(alpha: 0.45)
+                                  : const Color(0xFF0284C7)
+                                  .withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(999),
                             ),
-                            if (widget.ddlText.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Icon(
-                                    widget.carriedOver ? Icons.forward_rounded : Icons.schedule,
-                                    size: 12,
-                                    color: isDone
-                                        ? Colors.grey
+                          ),
+                        ),
+                      ),
+                    _AnimatedCelebrationCheck(
+                      isDone: isDone,
+                      readonly: widget.readonly || widget.isDeleting,
+                      progress: _completeCtrl,
+                      onTap: () => widget.onToggle(!isDone),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _AnimatedStrikeText(
+                            text: (widget.row["title"] ?? "").toString(),
+                            progress: _completeCtrl,
+                            isDone: isDone,
+                            baseStyle:
+                            const TextStyle(fontSize: 14, height: 1.35),
+                          ),
+                          if (widget.ddlText.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Icon(
+                                  widget.carriedOver
+                                      ? Icons.forward_rounded
+                                      : Icons.schedule,
+                                  size: 12,
+                                  color: isDone
+                                      ? Colors.grey
+                                      : (widget.overdue
+                                      ? Colors.redAccent
+                                      : (widget.carriedOver
+                                      ? const Color(0xFFF59E0B)
+                                      : const Color(0xFF0284C7))),
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    isDone
+                                        ? "已完成 · ${widget.ddlText}"
                                         : (widget.overdue
-                                        ? Colors.redAccent
+                                        ? "已逾期 · ${widget.ddlText}"
                                         : (widget.carriedOver
-                                        ? const Color(0xFFF59E0B)
-                                        : const Color(0xFF0284C7))),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      isDone
-                                          ? "已完成 · ${widget.ddlText}"
+                                        ? "已顺延至今日 · 原定 ${widget.ddlText}"
+                                        : "截止 · ${widget.ddlText}")),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isDone
+                                          ? Colors.grey
                                           : (widget.overdue
-                                          ? "已逾期 · ${widget.ddlText}"
+                                          ? Colors.redAccent
                                           : (widget.carriedOver
-                                          ? "已顺延至今日 · 原定 ${widget.ddlText}"
-                                          : "截止 · ${widget.ddlText}")),
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: isDone
-                                            ? Colors.grey
-                                            : (widget.overdue
-                                            ? Colors.redAccent
-                                            : (widget.carriedOver
-                                            ? const Color(0xFFF59E0B)
-                                            : const Color(0xFF0284C7))),
-                                        fontWeight: (!isDone && (widget.overdue || widget.carriedOver))
-                                            ? FontWeight.w600
-                                            : FontWeight.normal,
-                                      ),
+                                          ? const Color(0xFFF59E0B)
+                                          : const Color(0xFF0284C7))),
+                                      fontWeight: (!isDone &&
+                                          (widget.overdue ||
+                                              widget.carriedOver))
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ],
+                                ),
+                              ],
+                            ),
                           ],
-                        ),
+                        ],
                       ),
-                      if (!widget.readonly) ...[
-                        IconButton(
-                          tooltip: "编辑内容与时间",
-                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.edit_outlined, size: 19, color: Color(0xFF0284C7)),
-                          onPressed: widget.isDeleting ? null : widget.onEdit,
-                        ),
-                        IconButton(
-                          tooltip: "删除",
-                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.delete_outline, size: 20, color: Colors.redAccent),
-                          onPressed: widget.isDeleting ? null : widget.onDelete,
-                        ),
-                      ],
+                    ),
+                    if (!widget.readonly) ...[
+                      IconButton(
+                        tooltip: "编辑内容与时间",
+                        constraints:
+                        const BoxConstraints(minWidth: 36, minHeight: 36),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.edit_outlined,
+                            size: 19, color: Color(0xFF0284C7)),
+                        onPressed: widget.isDeleting ? null : widget.onEdit,
+                      ),
+                      IconButton(
+                        tooltip: "删除",
+                        constraints:
+                        const BoxConstraints(minWidth: 36, minHeight: 36),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.delete_outline,
+                            size: 20, color: Colors.redAccent),
+                        onPressed: widget.isDeleting ? null : widget.onDelete,
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -1261,6 +1822,14 @@ class _TodoListRowState extends State< _TodoListRow > with TickerProviderStateMi
         ),
       ),
     );
+
+    if (widget.animateEntrance) {
+      return StaggeredEntrance(
+        index: widget.index,
+        child: content,
+      );
+    }
+    return content;
   }
 }
 
@@ -1274,7 +1843,7 @@ class _TiltBlockCard extends StatefulWidget {
   final bool isDeleting;
   final void Function(bool) onToggle;
   final VoidCallback onEdit;
-  final Future< void > Function() onDelete;
+  final Future<void> Function() onDelete;
 
   const _TiltBlockCard({
     required this.row,
@@ -1289,10 +1858,11 @@ class _TiltBlockCard extends StatefulWidget {
   });
 
   @override
-  State< _TiltBlockCard > createState() => _TiltBlockCardState();
+  State<_TiltBlockCard> createState() => _TiltBlockCardState();
 }
 
-class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderStateMixin {
+class _TiltBlockCardState extends State<_TiltBlockCard>
+    with TickerProviderStateMixin {
   double _rx = 0;
   double _ry = 0;
   bool _pressed = false;
@@ -1346,7 +1916,8 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
     return AnimatedBuilder(
       animation: _deleteCtrl,
       builder: (context, child) {
-        final dt = CurvedAnimation(parent: _deleteCtrl, curve: Curves.easeInBack).value;
+        final dt =
+            CurvedAnimation(parent: _deleteCtrl, curve: Curves.easeInBack).value;
         final opacity = (1.0 - dt * 1.15).clamp(0.0, 1.0);
         final scale = (1.0 - dt * 0.28).clamp(0.0, 1.0);
         final tiltZ = dt * 0.08;
@@ -1397,20 +1968,28 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
             animation: _completeCtrl,
             builder: (context, child) {
               final t = _completeCtrl.value;
-              final celebrateNod = (t > 0 && t < 1.0) ? math.sin(t * math.pi * 2) * 0.08 * (1.0 - t) : 0.0;
-              final celebratePop = (t > 0 && t < 1.0) ? 1.0 + math.sin(t * math.pi) * 0.035 : 1.0;
+              final celebrateNod = (t > 0 && t < 1.0)
+                  ? math.sin(t * math.pi * 2) * 0.08 * (1.0 - t)
+                  : 0.0;
+              final celebratePop = (t > 0 && t < 1.0)
+                  ? 1.0 + math.sin(t * math.pi) * 0.035
+                  : 1.0;
 
               return Transform.scale(
                 scale: celebratePop,
-                child: TweenAnimationBuilder< Offset >(
-                  tween: Tween(begin: Offset.zero, end: Offset(_rx + celebrateNod, _ry)),
+                child: TweenAnimationBuilder<Offset>(
+                  tween: Tween(
+                      begin: Offset.zero, end: Offset(_rx + celebrateNod, _ry)),
                   duration: const Duration(milliseconds: 160),
                   builder: (context, offset, innerChild) {
                     final m = Matrix4.identity()
                       ..setEntry(3, 2, 0.0015)
                       ..rotateX(offset.dx)
                       ..rotateY(offset.dy);
-                    return Transform(alignment: Alignment.center, transform: m, child: innerChild);
+                    return Transform(
+                        alignment: Alignment.center,
+                        transform: m,
+                        child: innerChild);
                   },
                   child: _CompletionShimmerSweep(
                     progress: t,
@@ -1437,21 +2016,27 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
                             AnimatedBuilder(
                               animation: _completeCtrl,
                               builder: (context, _) {
-                                if (_completeCtrl.value <= 0.0 || _completeCtrl.value >= 1.0) {
+                                if (_completeCtrl.value <= 0.0 ||
+                                    _completeCtrl.value >= 1.0) {
                                   return const SizedBox.shrink();
                                 }
                                 return CustomPaint(
                                   size: const Size(44, 24),
-                                  painter: _SparkleBurstPainter(progress: _completeCtrl.value),
+                                  painter: _SparkleBurstPainter(
+                                      progress: _completeCtrl.value),
                                 );
                               },
                             ),
                             AnimatedContainer(
                               duration: const Duration(milliseconds: 260),
                               curve: Curves.easeOutCubic,
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2.5),
                               decoration: BoxDecoration(
-                                color: (isDone ? const Color(0xFF10B981) : const Color(0xFF0284C7)).withValues(alpha: 0.16),
+                                color: (isDone
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFF0284C7))
+                                    .withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Row(
@@ -1459,12 +2044,18 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
                                 children: [
                                   AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 240),
-                                    transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+                                    transitionBuilder: (child, anim) =>
+                                        ScaleTransition(
+                                            scale: anim, child: child),
                                     child: Icon(
-                                      isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-                                      key: ValueKey< bool >(isDone),
+                                      isDone
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked,
+                                      key: ValueKey<bool>(isDone),
                                       size: 12,
-                                      color: isDone ? const Color(0xFF10B981) : const Color(0xFF0284C7),
+                                      color: isDone
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFF0284C7),
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -1472,8 +2063,10 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
                                     isDone ? "已完成" : "进行中",
                                     style: TextStyle(
                                       fontSize: 10.5,
-                                      fontWeight: FontWeight.bold, fontFamily: "FangSong",
-                                      color: isDone ? const Color(0xFF10B981) : const Color(0xFF0284C7),
+                                      fontWeight: FontWeight.bold,
+                                      color: isDone
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFF0284C7),
                                     ),
                                   ),
                                 ],
@@ -1485,12 +2078,14 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
                         if (!widget.readonly) ...[
                           GestureDetector(
                             onTap: widget.isDeleting ? null : widget.onEdit,
-                            child: const Icon(Icons.edit_outlined, size: 16, color: Color(0xFF0284C7)),
+                            child: const Icon(Icons.edit_outlined,
+                                size: 16, color: Color(0xFF0284C7)),
                           ),
                           const SizedBox(width: 8),
                           GestureDetector(
                             onTap: widget.isDeleting ? null : widget.onDelete,
-                            child: const Icon(Icons.delete_outline, size: 17, color: Colors.grey),
+                            child: const Icon(Icons.delete_outline,
+                                size: 17, color: Colors.grey),
                           ),
                         ],
                       ],
@@ -1502,12 +2097,17 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
                         progress: _completeCtrl,
                         isDone: isDone,
                         maxLines: 3,
-                        baseStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
+                        baseStyle: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35),
                       ),
                     ),
                     if (widget.ddlText.isNotEmpty)
                       Text(
-                        widget.carriedOver ? "已顺延 · ${widget.ddlText}" : widget.ddlText,
+                        widget.carriedOver
+                            ? "已顺延 · ${widget.ddlText}"
+                            : widget.ddlText,
                         style: TextStyle(
                           fontSize: 11,
                           color: isDone
@@ -1534,7 +2134,7 @@ class _TiltBlockCardState extends State< _TiltBlockCard > with TickerProviderSta
 class _AnimatedCelebrationCheck extends StatelessWidget {
   final bool isDone;
   final bool readonly;
-  final Animation< double > progress;
+  final Animation<double> progress;
   final VoidCallback onTap;
 
   const _AnimatedCelebrationCheck({
@@ -1583,15 +2183,24 @@ class _AnimatedCelebrationCheck extends StatelessWidget {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: [
-                          Color.lerp(Colors.transparent, const Color(0xFF10B981), t.clamp(0.0, 1.0))!,
-                          Color.lerp(Colors.transparent, const Color(0xFF059669), t.clamp(0.0, 1.0))!,
+                          Color.lerp(
+                              Colors.transparent,
+                              const Color(0xFF10B981),
+                              t.clamp(0.0, 1.0))!,
+                          Color.lerp(
+                              Colors.transparent,
+                              const Color(0xFF059669),
+                              t.clamp(0.0, 1.0))!,
                         ],
                       )
                           : null,
                       border: Border.all(
                         color: t > 0.05
                             ? const Color(0xFF10B981)
-                            : (readonly ? Colors.grey.shade400 : const Color(0xFF0284C7).withValues(alpha: 0.65)),
+                            : (readonly
+                            ? Colors.grey.shade400
+                            : const Color(0xFF0284C7)
+                            .withValues(alpha: 0.65)),
                         width: 1.8,
                       ),
                     ),
@@ -1651,7 +2260,8 @@ class _CheckMarkPathPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CheckMarkPathPainter old) => old.progress != progress;
+  bool shouldRepaint(covariant _CheckMarkPathPainter old) =>
+      old.progress != progress;
 }
 
 /// 礼花光波与星芒粒子爆发绘制器
@@ -1698,7 +2308,8 @@ class _SparkleBurstPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SparkleBurstPainter old) => old.progress != progress;
+  bool shouldRepaint(covariant _SparkleBurstPainter old) =>
+      old.progress != progress;
 }
 
 /// 完成瞬间的表面翠绿流光扫过特效
@@ -1752,7 +2363,7 @@ class _CompletionShimmerSweep extends StatelessWidget {
 /// 动态划线文字：完成时删除线从左到右平滑划过文字
 class _AnimatedStrikeText extends StatelessWidget {
   final String text;
-  final Animation< double > progress;
+  final Animation<double> progress;
   final bool isDone;
   final int? maxLines;
   final TextStyle baseStyle;
@@ -1767,7 +2378,8 @@ class _AnimatedStrikeText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black87;
+    final activeColor =
+        Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black87;
     return AnimatedBuilder(
       animation: progress,
       builder: (context, _) {
@@ -1804,6 +2416,258 @@ class _AnimatedStrikeText extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// 3D 立体拖拽代理卡片：海浪微晃与光影完全解耦，光影严格跟随顺滑的拖动移动趋势
+class _3DDragProxyCard extends StatefulWidget {
+  final Animation<double> animation;
+  final Widget child;
+
+  const _3DDragProxyCard({
+    required this.animation,
+    required this.child,
+  });
+
+  @override
+  State<_3DDragProxyCard> createState() => _3DDragProxyCardState();
+}
+
+class _3DDragProxyCardState extends State<_3DDragProxyCard>
+    with SingleTickerProviderStateMixin {
+  double _wavePhase = 0.0;
+  double _waveEnergy = 1.0;
+
+  // 卡片本体弹簧惯性角
+  double _currentPitchX = 0.0;
+  double _currentRollY = 0.0;
+  double _velPitchX = 0.0;
+  double _velRollY = 0.0;
+  double _targetPitchX = 0.0;
+  double _targetRollY = 0.0;
+
+  // 独立的光影移动趋势状态（不受海浪波纹干扰，保持单向平滑惯性）
+  double _rawMoveTrendX = 0.0;
+  double _rawMoveTrendY = 0.0;
+  double _smoothLightX = 0.0;
+  double _smoothLightY = 0.0;
+
+  DateTime _lastTickTime = DateTime.now();
+  late final AnimationController _physicsTicker;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.pointerRouter.addGlobalRoute(_handleGlobalPointer);
+
+    _physicsTicker = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )
+      ..addListener(_stepPhysics)
+      ..repeat();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.pointerRouter.removeGlobalRoute(_handleGlobalPointer);
+    _physicsTicker.dispose();
+    super.dispose();
+  }
+
+  void _handleGlobalPointer(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      final speed = event.delta.distance;
+      _waveEnergy = (_waveEnergy + speed * 0.010).clamp(1.0, 1.38);
+
+      // 卡片物理惯性目标角
+      _targetRollY =
+          (_targetRollY - event.delta.dx * 0.016).clamp(-0.26, 0.26);
+      _targetPitchX =
+          (_targetPitchX + event.delta.dy * 0.011).clamp(-0.20, 0.20);
+
+      // 累积纯移动趋势（过滤手指微小抖动，保留清晰的方向趋势）
+      _rawMoveTrendX =
+          (_rawMoveTrendX + event.delta.dx * 0.022).clamp(-1.0, 1.0);
+      _rawMoveTrendY =
+          (_rawMoveTrendY + event.delta.dy * 0.022).clamp(-1.0, 1.0);
+    }
+  }
+
+  void _stepPhysics() {
+    final now = DateTime.now();
+    final dt = (now.difference(_lastTickTime).inMicroseconds / 1000000.0)
+        .clamp(0.001, 0.05);
+    _lastTickTime = now;
+
+    // 1. 卡片被动海浪微晃（仅作用于几何姿态，不传入光影计算）
+    _wavePhase += dt * 3.6;
+    if (_wavePhase > math.pi * 200) {
+      _wavePhase -= math.pi * 200;
+    }
+    _waveEnergy = 1.0 + (_waveEnergy - 1.0) * 0.93;
+
+    // 2. 卡片几何弹簧物理
+    const double stiffness = 0.18;
+    const double damping = 0.80;
+    _velPitchX =
+        (_velPitchX + (_targetPitchX - _currentPitchX) * stiffness) * damping;
+    _velRollY =
+        (_velRollY + (_targetRollY - _currentRollY) * stiffness) * damping;
+    _currentPitchX += _velPitchX;
+    _currentRollY += _velRollY;
+    _targetPitchX *= 0.86;
+    _targetRollY *= 0.86;
+
+    // 3. 光影趋势低通滤波（顺滑追随移动趋势，停下后匀速温和回中）
+    _smoothLightX += (_rawMoveTrendX - _smoothLightX) * 0.14;
+    _smoothLightY += (_rawMoveTrendY - _smoothLightY) * 0.14;
+    _rawMoveTrendX *= 0.92;
+    _rawMoveTrendY *= 0.92;
+
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const primaryBlue = Color(0xFF0284C7);
+    const skyGlow = Color(0xFF38BDF8);
+
+    return AnimatedBuilder(
+      animation: widget.animation,
+      builder: (context, child) {
+        final safeT = widget.animation.value.clamp(0.0, 1.0);
+        final t = Curves.easeOutCubic.transform(safeT);
+
+        // 卡片 3D 姿态
+        final waveSin = math.sin(_wavePhase) * _waveEnergy;
+        final lagSin = math.sin(_wavePhase - math.pi / 3) * _waveEnergy;
+
+        final scale = 1.0 + 0.042 * t;
+        final totalRx =
+            math.cos(_wavePhase * 0.85) * 0.016 * safeT + _currentPitchX * safeT;
+        final totalRy = waveSin * 0.068 * safeT + _currentRollY * safeT;
+        final totalRz =
+            lagSin * 0.016 * safeT + _currentRollY * 0.055 * safeT;
+
+        final matrix = Matrix4.identity()
+          ..setEntry(3, 2, 0.0020)
+          ..rotateX(totalRx)
+          ..rotateY(totalRy)
+          ..rotateZ(totalRz);
+
+        // 纯净光影参数：仅由 _smoothLightX / _smoothLightY 驱动，完全不受波浪干扰
+        final trendMag = math
+            .sqrt(_smoothLightX * _smoothLightX + _smoothLightY * _smoothLightY)
+            .clamp(0.0, 1.0);
+        final beamCenterX = (_smoothLightX * 0.95).clamp(-1.1, 1.1);
+        final beamCenterY = (_smoothLightY * 0.95).clamp(-1.1, 1.1);
+
+        // 投影向移动反方向平滑拖尾
+        final shadowOffsetX = -_smoothLightX * 14.0 * safeT;
+        final shadowOffsetY = (11.0 - _smoothLightY * 10.0) * safeT;
+
+        return Transform.scale(
+          scale: scale,
+          child: Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: Stack(
+              children: [
+                // 1. 稳定拖尾双层投影（仅随移动趋势平滑偏移）
+                Positioned(
+                  left: 4,
+                  right: 4,
+                  top: 4,
+                  bottom: 14,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: (isDark ? skyGlow : primaryBlue).withValues(
+                              alpha: ((isDark ? 0.22 : 0.20) +
+                                  trendMag * 0.12) *
+                                  safeT,
+                            ),
+                            blurRadius: (22 + trendMag * 6) * safeT,
+                            spreadRadius: 1.5 * safeT,
+                            offset: Offset(shadowOffsetX, shadowOffsetY),
+                          ),
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: (isDark ? 0.48 : 0.15) * safeT,
+                            ),
+                            blurRadius: 10 * safeT,
+                            offset: Offset(
+                              shadowOffsetX * 0.45,
+                              (5.0 - _smoothLightY * 4.0) * safeT,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                // 2. 原待办卡片主体
+                Material(
+                  color: Colors.transparent,
+                  child: child,
+                ),
+
+                // 3. 单向顺滑玻璃扫光层（无边缘色块跳变，光带严格沿移动趋势游走）
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 10,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: (isDark ? skyGlow : Colors.white).withValues(
+                            alpha: ((isDark ? 0.45 : 0.65) + trendMag * 0.20) *
+                                safeT,
+                          ),
+                          width: 1.2,
+                        ),
+                        gradient: LinearGradient(
+                          begin: Alignment(
+                            (beamCenterX - 0.85).clamp(-1.8, 1.8),
+                            (beamCenterY - 0.85).clamp(-1.8, 1.8),
+                          ),
+                          end: Alignment(
+                            (beamCenterX + 0.85).clamp(-1.8, 1.8),
+                            (beamCenterY + 0.85).clamp(-1.8, 1.8),
+                          ),
+                          stops: const [0.0, 0.48, 1.0],
+                          colors: [
+                            Colors.transparent,
+                            Colors.white.withValues(
+                              alpha: ((isDark ? 0.12 : 0.28) +
+                                  trendMag * (isDark ? 0.14 : 0.24)) *
+                                  safeT,
+                            ),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

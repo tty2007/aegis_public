@@ -1,0 +1,558 @@
+import 'dart:math';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/constants.dart';
+
+class AuthSpaceService extends ChangeNotifier {
+  static final AuthSpaceService instance = AuthSpaceService._();
+  AuthSpaceService._();
+
+  late SharedPreferences _prefs;
+
+  String? accessToken;
+  String? refreshToken;
+  String? userId;
+  String? userEmail;
+  String? nickname;
+  String? spaceId;
+  String? inviteCode;
+
+  String? partnerId;
+  String? rawPartnerNickname;
+  String? partnerRemark;
+  String? lastIgnoredClipCode;
+
+  /// 仅限专属双人账号开启隐藏爱心雨彩蛋
+  bool get isLoveEasterEggAllowed {
+    if (!hasPartner) return false;
+    const exclusiveEmails = <String>{
+      "2543930683@qq.com",
+      // TODO: 在下方填入你爱人的注册邮箱（建议全小写）
+    };
+    final email = (userEmail ?? "").trim().toLowerCase();
+    return email.isNotEmpty && exclusiveEmails.contains(email);
+  }
+
+  /// 全局展示给本人的搭档称呼：优先使用专属备注，其次使用对方设置的云端昵称
+  String? get partnerNickname {
+    if (rawPartnerNickname == null || rawPartnerNickname!.isEmpty) return null;
+    final r = (partnerRemark ?? "").trim();
+    return r.isNotEmpty ? r : rawPartnerNickname;
+  }
+
+  bool get isLoggedIn =>
+      accessToken != null && accessToken!.isNotEmpty && userId != null;
+
+  bool get hasPartner =>
+      rawPartnerNickname != null && rawPartnerNickname!.isNotEmpty;
+
+  Dio _authDio() => Dio(BaseOptions(
+    baseUrl: "${AppConstants.supabaseUrl}/auth/v1",
+    connectTimeout: const Duration(seconds: 8),
+    headers: {
+      "apikey": AppConstants.supabaseAnonKey,
+      "Content-Type": "application/json",
+    },
+  ));
+
+  Dio _restDio() => Dio(BaseOptions(
+    baseUrl: "${AppConstants.supabaseUrl}/rest/v1",
+    connectTimeout: const Duration(seconds: 8),
+    headers: {
+      "apikey": AppConstants.supabaseAnonKey,
+      if (accessToken != null) "Authorization": "Bearer $accessToken",
+      "Content-Type": "application/json",
+      "Prefer": "return=representation",
+    },
+  ));
+
+  Future<void> init() async {
+    _prefs = await SharedPreferences.getInstance();
+    accessToken = _prefs.getString("auth_access_token");
+    refreshToken = _prefs.getString("auth_refresh_token");
+    userId = _prefs.getString("auth_user_id");
+    userEmail = _prefs.getString("auth_user_email");
+    nickname = _prefs.getString("auth_nickname");
+    spaceId = _prefs.getString("auth_space_id");
+    inviteCode = _prefs.getString("auth_invite_code");
+    partnerId = _prefs.getString("auth_partner_id");
+    rawPartnerNickname = _prefs.getString("auth_partner_nickname");
+    partnerRemark = _prefs.getString("auth_partner_remark");
+    lastIgnoredClipCode = _prefs.getString("auth_last_ignored_clip");
+
+    // 立即通知界面使用本地缓存进入主页，Token 刷新放到后台静默执行
+    notifyListeners();
+    if (refreshToken != null && refreshToken!.isNotEmpty) {
+      Future.microtask(tryRefreshSession);
+    }
+  }
+
+  /// 启动时静默刷新 Token，避免过期掉线
+  Future<bool> tryRefreshSession() async {
+    if (refreshToken == null || refreshToken!.isEmpty) return false;
+    try {
+      final resp = await _authDio().post(
+        "/token",
+        queryParameters: {"grant_type": "refresh_token"},
+        data: {"refresh_token": refreshToken},
+      );
+      await _saveSessionFromJson(resp.data);
+      await syncProfileAndSpace();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 邮箱注册（强制要求填写昵称，绝不使用邮箱作为展示名称）
+  Future<void> signUp({
+    required String email,
+    required String password,
+    required String displayName,
+  }) async {
+    final cleanName = displayName.trim();
+    if (cleanName.isEmpty) {
+      throw "请输入你的专属昵称";
+    }
+    try {
+      final resp = await _authDio().post(
+        "/signup",
+        data: {
+          "email": email.trim(),
+          "password": password,
+          "data": {"nickname": cleanName},
+        },
+      );
+      final data = resp.data as Map<String, dynamic>;
+      if (data["access_token"] == null) {
+        throw "注册成功，请前往邮箱点击验证链接后再登录";
+      }
+      await _saveSessionFromJson(data);
+      await _ensureProfileAndPersonalSpace(cleanName);
+      notifyListeners();
+    } on DioException catch (e) {
+      throw _parseAuthError(e);
+    }
+  }
+
+  /// 邮箱登录
+  Future<void> signIn({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final resp = await _authDio().post(
+        "/token",
+        queryParameters: {"grant_type": "password"},
+        data: {
+          "email": email.trim(),
+          "password": password,
+        },
+      );
+      await _saveSessionFromJson(resp.data);
+      await syncProfileAndSpace();
+      notifyListeners();
+    } on DioException catch (e) {
+      throw _parseAuthError(e);
+    }
+  }
+
+  /// 发送忘记密码找回邮件
+  Future<void> sendPasswordResetEmail(String email) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains("@")) {
+      throw "请输入有效的注册邮箱地址";
+    }
+    try {
+      await _authDio().post(
+        "/recover",
+        data: {"email": cleanEmail},
+      );
+    } on DioException catch (e) {
+      throw _parseAuthError(e);
+    }
+  }
+
+  Future<void> _saveSessionFromJson(Map<String, dynamic> data) async {
+    accessToken = data["access_token"] as String?;
+    refreshToken = data["refresh_token"] as String?;
+    final user = data["user"] as Map<String, dynamic>?;
+    if (user != null) {
+      userId = user["id"] as String?;
+      userEmail = user["email"] as String?;
+    }
+    if (accessToken != null) {
+      await _prefs.setString("auth_access_token", accessToken!);
+    }
+    if (refreshToken != null) {
+      await _prefs.setString("auth_refresh_token", refreshToken!);
+    }
+    if (userId != null) await _prefs.setString("auth_user_id", userId!);
+    if (userEmail != null) await _prefs.setString("auth_user_email", userEmail!);
+  }
+
+  /// 首次注册时自动创建个人档案与独立空间
+  Future<void> _ensureProfileAndPersonalSpace(String displayName) async {
+    final dio = _restDio();
+    final code = _generate6DigitCode();
+
+    final spaceResp = await dio.post("/spaces", data: {
+      "invite_code": code,
+      "created_by": userId,
+    });
+    final spaceRow = (spaceResp.data as List).first as Map<String, dynamic>;
+    final newSpaceId = spaceRow["id"].toString();
+
+    final finalName =
+    displayName.trim().isNotEmpty ? displayName.trim() : "Aegis成员";
+
+    await dio.post("/profiles", data: {
+      "id": userId,
+      "nickname": finalName,
+      "space_id": newSpaceId,
+    });
+
+    nickname = finalName;
+    spaceId = newSpaceId;
+    inviteCode = code;
+    partnerId = null;
+    rawPartnerNickname = null;
+    partnerRemark = null;
+    await _prefs.remove("auth_partner_remark");
+    await _persistSpaceCache();
+  }
+
+  /// 拉取当前用户的档案、空间邀请码以及同空间搭档昵称（支持 401 自动续期）
+  Future<void> syncProfileAndSpace() async {
+    if (!isLoggedIn) return;
+
+    Future<void> runSync() async {
+      final dio = _restDio();
+      final profResp = await dio.get(
+        "/profiles",
+        queryParameters: {"id": "eq.$userId", "select": "*"},
+      );
+      final profList = profResp.data as List;
+      if (profList.isEmpty) {
+        await _ensureProfileAndPersonalSpace(nickname ?? "Aegis成员");
+        return;
+      }
+
+      final me = profList.first as Map<String, dynamic>;
+      final rawMyName = (me["nickname"] ?? "").toString().trim();
+      nickname = rawMyName.isNotEmpty ? rawMyName : "Aegis成员";
+      spaceId = me["space_id"]?.toString();
+
+      if (spaceId != null && spaceId!.isNotEmpty) {
+        final spResp = await dio.get(
+          "/spaces",
+          queryParameters: {"id": "eq.$spaceId", "select": "id,invite_code"},
+        );
+        final spList = spResp.data as List;
+        if (spList.isNotEmpty) {
+          inviteCode = spList.first["invite_code"]?.toString();
+        }
+
+        final membersResp = await dio.get(
+          "/profiles",
+          queryParameters: {"space_id": "eq.$spaceId", "select": "id,nickname"},
+        );
+        String? foundPartnerId;
+        String? foundPartnerName;
+        for (final m in (membersResp.data as List)) {
+          if (m["id"].toString() != userId) {
+            foundPartnerId = m["id"].toString();
+            final pName = (m["nickname"] ?? "").toString().trim();
+            foundPartnerName = pName.isNotEmpty ? pName : "搭档";
+            break;
+          }
+        }
+
+        // 若绑定对象发生变更或已解除绑定，自动清理旧对象的本地备注
+        if (foundPartnerId != partnerId) {
+          partnerRemark = null;
+          await _prefs.remove("auth_partner_remark");
+        }
+        partnerId = foundPartnerId;
+        rawPartnerNickname = foundPartnerName;
+      }
+
+      await _persistSpaceCache();
+      notifyListeners();
+    }
+
+    try {
+      await runSync();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        await runSync();
+      }
+    } catch (_) {}
+  }
+
+  /// 输入 6 位邀请码加入对方空间（同时迁移本人待办与日程）
+  Future<void> joinSpaceByCode(String rawCode) async {
+    final code = rawCode.trim().toUpperCase();
+    if (code.length != 6) throw "请输入完整的 6 位邀请码";
+    if (code == inviteCode) throw "你已经在这个空间里啦";
+
+    final dio = _restDio();
+    final spResp = await dio.get(
+      "/spaces",
+      queryParameters: {"invite_code": "eq.$code", "select": "id,invite_code"},
+    );
+    final spList = spResp.data as List;
+    if (spList.isEmpty) {
+      throw "邀请码无效或已失效，请核对后重试";
+    }
+
+    final targetSpaceId = spList.first["id"].toString();
+
+    final countResp = await dio.get(
+      "/profiles",
+      queryParameters: {"space_id": "eq.$targetSpaceId", "select": "id"},
+    );
+    if ((countResp.data as List).length >= 2) {
+      throw "该空间已满员（双人上限）";
+    }
+
+    await dio.patch(
+      "/items",
+      queryParameters: {"owner_id": "eq.$userId"},
+      data: {"space_id": targetSpaceId},
+    );
+
+    await dio.patch(
+      "/profiles",
+      queryParameters: {"id": "eq.$userId"},
+      data: {"space_id": targetSpaceId},
+    );
+
+    spaceId = targetSpaceId;
+    inviteCode = code;
+    await syncProfileAndSpace();
+  }
+
+  /// 任意一方自主退出二人空间（为当前用户创建新个人空间，并将名下待办日程迁出）
+  Future<void> leaveDualSpace() async {
+    if (!isLoggedIn || !hasPartner) return;
+    final dio = _restDio();
+    final newCode = _generate6DigitCode();
+
+    final spaceResp = await dio.post("/spaces", data: {
+      "invite_code": newCode,
+      "created_by": userId,
+    });
+    final spaceRow = (spaceResp.data as List).first as Map<String, dynamic>;
+    final newSpaceId = spaceRow["id"].toString();
+
+    await dio.patch(
+      "/items",
+      queryParameters: {"owner_id": "eq.$userId"},
+      data: {"space_id": newSpaceId},
+    );
+
+    await dio.patch(
+      "/profiles",
+      queryParameters: {"id": "eq.$userId"},
+      data: {"space_id": newSpaceId},
+    );
+
+    spaceId = newSpaceId;
+    inviteCode = newCode;
+    partnerId = null;
+    rawPartnerNickname = null;
+    partnerRemark = null;
+    await _prefs.remove("auth_partner_remark");
+    await _persistSpaceCache();
+    notifyListeners();
+  }
+
+  /// 更新当前用户的云端昵称（若档案行不存在则自动补建，并带 Token 自动续期）
+  Future<void> updateNickname(String newNickname) async {
+    final clean = newNickname.trim();
+    if (clean.isEmpty || userId == null) return;
+
+    Future<Response> doUpsert() {
+      return _restDio().post(
+        "/profiles",
+        queryParameters: {"on_conflict": "id"},
+        options: Options(headers: {
+          "Prefer": "resolution=merge-duplicates,return=representation",
+        }),
+        data: {
+          "id": userId,
+          "nickname": clean,
+          if (spaceId != null && spaceId!.isNotEmpty) "space_id": spaceId,
+        },
+      );
+    }
+
+    Response resp;
+    try {
+      resp = await doUpsert();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        resp = await doUpsert();
+      } else {
+        throw _parseAuthError(e);
+      }
+    }
+
+    final rows = resp.data is List ? resp.data as List : const [];
+    if (rows.isEmpty) {
+      throw "云端未返回数据，请检查 profiles 表权限";
+    }
+
+    nickname = clean;
+    await _persistSpaceCache();
+    notifyListeners();
+  }
+
+  /// 设置或清除我给搭档的本地专属备注（仅保存在本机，不影响对方）
+  Future<void> setPartnerRemark(String remark) async {
+    final clean = remark.trim();
+    partnerRemark = clean.isEmpty ? null : clean;
+    if (partnerRemark != null) {
+      await _prefs.setString("auth_partner_remark", partnerRemark!);
+    } else {
+      await _prefs.remove("auth_partner_remark");
+    }
+    notifyListeners();
+  }
+
+  /// 生成用于微信/QQ发送的配对口令（仅含昵称与邀请码，不含邮箱）
+  String buildSharePassphrase() {
+    final code = inviteCode ?? "------";
+    final name = (nickname ?? "").trim().isNotEmpty ? nickname!.trim() : "我";
+    return "我正在用 Aegis 记录日常与待办，复制整段话并打开 App，即可与「$name」绑定双人空间：#$code#";
+  }
+
+  /// 从剪贴板文本中提取 #XXXXXX# 格式的 6 位邀请码
+  String? extractCodeFromClipboard(String? clipText) {
+    if (clipText == null || clipText.isEmpty) return null;
+    final match = RegExp(r'#([A-Z0-9]{6})#').firstMatch(clipText.toUpperCase());
+    if (match == null) return null;
+    final code = match.group(1)!;
+    if (code == inviteCode || code == lastIgnoredClipCode) return null;
+    return code;
+  }
+
+  Future<void> ignoreClipboardCode(String code) async {
+    lastIgnoredClipCode = code;
+    await _prefs.setString("auth_last_ignored_clip", code);
+  }
+
+  /// 永久注销当前账号（清空云端个人数据、注销认证凭证并擦除本地缓存）
+  Future<void> deleteAccountPermanently() async {
+    if (!isLoggedIn || userId == null) return;
+    final uid = userId!;
+
+    Future<void> executeDelete() async {
+      final dio = _restDio();
+      // 1. 删除本人名下的待办、日程与信号记录
+      await dio.delete(
+        "/items",
+        queryParameters: {"owner_id": "eq.$uid"},
+      );
+      // 2. 删除个人档案（自动解除双人空间绑定）
+      await dio.delete(
+        "/profiles",
+        queryParameters: {"id": "eq.$uid"},
+      );
+      // 3. 调用 Supabase RPC 彻底删除 auth.users 登录账号
+      await dio.post("/rpc/delete_own_account");
+    }
+
+    try {
+      await executeDelete();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        await executeDelete();
+      } else {
+        throw _parseAuthError(e);
+      }
+    }
+
+    // 4. 清理本机所有用户缓存与个性化数据
+    for (final k in [
+      "aegis_cached_todos_$uid",
+      "aegis_todo_custom_order_$uid",
+      "aegis_last_partner_nudge_ts_$uid",
+      "aegis_bg_pending_nudges_$uid",
+      "auth_last_ignored_clip",
+    ]) {
+      await _prefs.remove(k);
+    }
+
+    await signOut();
+  }
+
+  Future<void> signOut() async {
+    accessToken = null;
+    refreshToken = null;
+    userId = null;
+    userEmail = null;
+    nickname = null;
+    spaceId = null;
+    inviteCode = null;
+    partnerId = null;
+    rawPartnerNickname = null;
+    partnerRemark = null;
+    for (final k in [
+      "auth_access_token",
+      "auth_refresh_token",
+      "auth_user_id",
+      "auth_user_email",
+      "auth_nickname",
+      "auth_space_id",
+      "auth_invite_code",
+      "auth_partner_id",
+      "auth_partner_nickname",
+      "auth_partner_remark",
+    ]) {
+      await _prefs.remove(k);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _persistSpaceCache() async {
+    if (nickname != null) await _prefs.setString("auth_nickname", nickname!);
+    if (spaceId != null) await _prefs.setString("auth_space_id", spaceId!);
+    if (inviteCode != null) {
+      await _prefs.setString("auth_invite_code", inviteCode!);
+    }
+    if (partnerId != null) {
+      await _prefs.setString("auth_partner_id", partnerId!);
+    } else {
+      await _prefs.remove("auth_partner_id");
+    }
+    if (rawPartnerNickname != null) {
+      await _prefs.setString("auth_partner_nickname", rawPartnerNickname!);
+    } else {
+      await _prefs.remove("auth_partner_nickname");
+    }
+  }
+
+  String _generate6DigitCode() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    final rand = Random.secure();
+    return List.generate(6, (_) => chars[rand.nextInt(chars.length)]).join();
+  }
+
+  String _parseAuthError(DioException e) {
+    final data = e.response?.data;
+    if (data is Map) {
+      final msg =
+      (data["msg"] ?? data["error_description"] ?? data["message"] ?? "")
+          .toString();
+      if (msg.contains("Invalid login credentials")) return "邮箱或密码错误";
+      if (msg.contains("User already registered")) return "该邮箱已注册，请直接登录";
+      if (msg.contains("Password should be at least")) return "密码长度至少需要 6 位";
+      if (msg.contains("Email rate limit exceeded")) return "发送过于频繁，请稍后再试";
+      if (msg.isNotEmpty) return msg;
+    }
+    return "网络连接超时，请检查网络后重试";
+  }
+}

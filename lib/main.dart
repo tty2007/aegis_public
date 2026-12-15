@@ -5,17 +5,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/app_settings.dart';
 import 'core/constants.dart';
 import 'core/gitee_updater.dart';
+import 'services/auth_space_service.dart';
 import 'services/background_keep_alive.dart';
 import 'services/cloud_todo_service.dart';
 import 'services/haptic_engine.dart';
+import 'services/inbox_service.dart';
 import 'services/notification_service.dart';
 import 'widgets/golden_toast.dart';
+import 'widgets/inbox_sheet.dart';
 import 'widgets/tips_banner.dart';
 import 'widgets/fluent_motion.dart';
 import 'widgets/liquid_glass_nav_bar.dart';
 import 'widgets/partner_nudge_button.dart';
 import 'widgets/romantic_heart_overlay.dart';
 import 'widgets/voice_quick_input.dart';
+import 'pages/auth_pairing_page.dart';
 import 'pages/todo_page.dart';
 import 'pages/schedule_page.dart';
 import 'pages/pomodoro_page.dart';
@@ -24,56 +28,54 @@ import 'pages/setting_page.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = AppSettings();
-  await settings.init();
-  await NotificationService.instance.init();
-  await BackgroundKeepAlive.initAndStart();
-  AppConstants.fetchCloudConfig();
+
+  // 1. 仅并行等待本地 SharedPreferences 缓存读取（通常 < 30ms）
+  await Future.wait([
+    settings.init(),
+    AuthSpaceService.instance.init(),
+    InboxService.instance.init(),
+  ]);
+
+  // 2. 立即渲染首帧界面，零网络等待
   runApp(AegisMobileApp(settings: settings));
+
+  // 3. 通知权限、后台保活与云端配置全部放到首帧之后异步启动
+  unawaited(NotificationService.instance.init());
+  unawaited(BackgroundKeepAlive.initAndStart());
+  AppConstants.fetchCloudConfig();
 }
 
-class AegisMobileApp extends StatelessWidget {
+class AegisMobileApp extends StatefulWidget {
   final AppSettings settings;
   const AegisMobileApp({super.key, required this.settings});
 
-  /// 全局字体映射：仅将粗体字重（w600 及以上）统一切换为仿宋体，常规体保持默认黑体
-  ThemeData _applyBoldFangSong(ThemeData base) {
-    TextStyle? mapStyle(TextStyle? style) {
-      if (style == null) return null;
-      final w = style.fontWeight;
-      final isBold = w != null && w.index >= FontWeight.w600.index;
-      return isBold ? style.copyWith(fontFamily: "FangSong") : style;
-    }
+  @override
+  State<AegisMobileApp> createState() => _AegisMobileAppState();
+}
 
-    final tt = base.textTheme;
-    return base.copyWith(
-      textTheme: tt.copyWith(
-        displayLarge: mapStyle(tt.displayLarge),
-        displayMedium: mapStyle(tt.displayMedium),
-        displaySmall: mapStyle(tt.displaySmall),
-        headlineLarge: mapStyle(tt.headlineLarge),
-        headlineMedium: mapStyle(tt.headlineMedium),
-        headlineSmall: mapStyle(tt.headlineSmall),
-        titleLarge: mapStyle(tt.titleLarge),
-        titleMedium: mapStyle(tt.titleMedium),
-        titleSmall: mapStyle(tt.titleSmall),
-        bodyLarge: mapStyle(tt.bodyLarge),
-        bodyMedium: mapStyle(tt.bodyMedium),
-        bodySmall: mapStyle(tt.bodySmall),
-        labelLarge: mapStyle(tt.labelLarge),
-        labelMedium: mapStyle(tt.labelMedium),
-        labelSmall: mapStyle(tt.labelSmall),
-      ),
-    );
+class _AegisMobileAppState extends State<AegisMobileApp> {
+  final AuthSpaceService _auth = AuthSpaceService.instance;
+  bool _enteredHome = false;
+  bool _fromSettings = false;
+  int _homeInitialIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _enteredHome = _auth.isLoggedIn;
+    if (_auth.isLoggedIn) {
+      unawaited(_auth.syncProfileAndSpace());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: settings,
+      listenable: Listenable.merge([widget.settings, _auth]),
       builder: (context, _) {
         ThemeMode mode = ThemeMode.system;
-        if (settings.themeMode == "light") mode = ThemeMode.light;
-        if (settings.themeMode == "dark") mode = ThemeMode.dark;
+        if (widget.settings.themeMode == "light") mode = ThemeMode.light;
+        if (widget.settings.themeMode == "dark") mode = ThemeMode.dark;
 
         final lightBase = ThemeData(
           brightness: Brightness.light,
@@ -89,19 +91,42 @@ class AegisMobileApp extends StatelessWidget {
           useMaterial3: true,
         );
 
+        if (!_auth.isLoggedIn) {
+          _enteredHome = false;
+          _fromSettings = false;
+          _homeInitialIndex = 0;
+        }
+        final showHome = _auth.isLoggedIn && _enteredHome;
+
         return MaterialApp(
           title: "Aegis",
           debugShowCheckedModeBanner: false,
           themeMode: mode,
-          theme: _applyBoldFangSong(lightBase),
-          darkTheme: _applyBoldFangSong(darkBase),
+          theme: lightBase,
+          darkTheme: darkBase,
           home: AnimatedSwitcher(
             duration: const Duration(milliseconds: 360),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
-            child: settings.isRoleLocked
-                ? MainHomeScreen(key: const ValueKey<String>("main_home"), settings: settings)
-                : FirstRunBindScreen(key: const ValueKey<String>("first_bind"), settings: settings),
+            child: showHome
+                ? MainHomeScreen(
+              key: const ValueKey<String>("main_home"),
+              settings: widget.settings,
+              initialNavIndex: _homeInitialIndex,
+              onOpenSpacePairing: () => setState(() {
+                _fromSettings = true;
+                _homeInitialIndex = 3;
+                _enteredHome = false;
+              }),
+            )
+                : AuthPairingPage(
+              key: const ValueKey<String>("auth_pairing"),
+              isFromSettings: _fromSettings,
+              onEnterApp: () => setState(() {
+                _enteredHome = true;
+                _fromSettings = false;
+              }),
+            ),
           ),
         );
       },
@@ -109,60 +134,17 @@ class AegisMobileApp extends StatelessWidget {
   }
 }
 
-class FirstRunBindScreen extends StatelessWidget {
-  final AppSettings settings;
-  const FirstRunBindScreen({super.key, required this.settings});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: StaggeredEntrance(
-            index: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text("欢迎使用 Aegis", style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, fontFamily: "FangSong")),
-                const SizedBox(height: 10),
-                const Text("请选择当前设备的使用者身份（绑定后自动与另一半云端同步）", textAlign: TextAlign.center),
-                const SizedBox(height: 30),
-                SpringPressWrapper(
-                  child: SizedBox(
-                    width: 240,
-                    height: 48,
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.shield),
-                      label: const Text("我是 成员A"),
-                      onPressed: () => settings.bindRole("tong"),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SpringPressWrapper(
-                  child: SizedBox(
-                    width: 240,
-                    height: 48,
-                    child: FilledButton.tonalIcon(
-                      icon: const Icon(Icons.favorite, color: Colors.pinkAccent),
-                      label: const Text("我是 成员B"),
-                      onPressed: () => settings.bindRole("ning"),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class MainHomeScreen extends StatefulWidget {
   final AppSettings settings;
-  const MainHomeScreen({super.key, required this.settings});
+  final int initialNavIndex;
+  final VoidCallback? onOpenSpacePairing;
+
+  const MainHomeScreen({
+    super.key,
+    required this.settings,
+    this.initialNavIndex = 0,
+    this.onOpenSpacePairing,
+  });
 
   @override
   State<MainHomeScreen> createState() => _MainHomeScreenState();
@@ -170,13 +152,15 @@ class MainHomeScreen extends StatefulWidget {
 
 typedef TodoRow = Map<String, dynamic>;
 
-class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObserver {
+class _MainHomeScreenState extends State<MainHomeScreen>
+    with WidgetsBindingObserver {
   final CloudTodoService _cloud = CloudTodoService();
+  final AuthSpaceService _auth = AuthSpaceService.instance;
   int _navIndex = 0;
+  int _profileSyncTick = 0;
   bool _collapseHeader = false;
   DateTime _lastHeaderToggleAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  // 可拖动语音悬浮球坐标（默认右下角）与独立提示气泡状态
   Offset? _voiceFabOffset;
   bool _isDraggingVoiceFab = false;
   String _voiceStatusTip = "";
@@ -216,49 +200,93 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
   }
 
   Widget _buildAnimatedTopBar() {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-      height: _collapseHeader ? 0 : 56,
-      clipBehavior: Clip.hardEdge,
-      decoration: const BoxDecoration(),
-      child: AnimatedSlide(
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-        offset: _collapseHeader ? const Offset(0, -1) : Offset.zero,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 200),
-          opacity: _collapseHeader ? 0.0 : 1.0,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SizedBox(
-              height: 56,
-              child: Row(
-                children: [
-                  const Text("Aegis", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, fontFamily: "sans-serif")),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: AnimatedSize(
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.centerLeft,
-                        child: TipsBanner(settings: widget.settings),
+    return ListenableBuilder(
+      listenable: Listenable.merge([_auth, InboxService.instance]),
+      builder: (context, _) {
+        final hasUnread = InboxService.instance.hasUnread;
+
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          height: _collapseHeader ? 0 : 56,
+          clipBehavior: Clip.hardEdge,
+          decoration: const BoxDecoration(),
+          child: AnimatedSlide(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            offset: _collapseHeader ? const Offset(0, -1) : Offset.zero,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 200),
+              opacity: _collapseHeader ? 0.0 : 1.0,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SizedBox(
+                  height: 56,
+                  child: Row(
+                    children: [
+                      const Text(
+                        "Aegis",
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: "sans-serif",
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: AnimatedSize(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.centerLeft,
+                            child: TipsBanner(settings: widget.settings),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: "消息收件箱",
+                        constraints:
+                        const BoxConstraints(minWidth: 34, minHeight: 34),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => showInboxSheet(context),
+                        icon: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            const Icon(Icons.notifications_none_rounded,
+                                size: 22),
+                            if (hasUnread)
+                              Positioned(
+                                right: -1,
+                                top: -1,
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFF43F5E),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (_auth.hasPartner) ...[
+                        const SizedBox(width: 4),
+                        PartnerNudgeButton(
+                          myRole: "tong",
+                          onSendNudge: () => _cloud.sendNudge("tong"),
+                        ),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  PartnerNudgeButton(
-                    myRole: widget.settings.userRole,
-                    onSendNudge: () => _cloud.sendNudge(widget.settings.userRole),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -267,7 +295,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
     VoidCallback? onDragEnd,
   }) {
     return VoiceMicFab(
-      userRole: widget.settings.userRole,
+      userRole: "tong",
       onDragUpdate: onDragUpdate,
       onDragEnd: onDragEnd,
       onStatusChanged: (tip, isRec, cancel) {
@@ -279,8 +307,9 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
           });
         }
       },
-      onLoveEasterEggTriggered: () =>
-          _cloud.sendNudge(widget.settings.userRole, isLove: true),
+      onLoveEasterEggTriggered: _auth.isLoveEasterEggAllowed
+          ? () => _cloud.sendNudge("tong", isLove: true)
+          : null,
       onParsedCommand: (cmd) async {
         final dateStr =
             "${cmd.date.year.toString().padLeft(4, '0')}-${cmd.date.month.toString().padLeft(2, '0')}-${cmd.date.day.toString().padLeft(2, '0')}";
@@ -289,7 +318,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
             final defRemind = widget.settings.scheduleDefaultRemindMins;
             final noteTag = defRemind > 0 ? "[REMIND:$defRemind]" : "";
             await _cloud.addSchedule(
-              owner: widget.settings.userRole,
+              owner: "tong",
               title: cmd.cleanTitle,
               dateStr: dateStr,
               timeRange: cmd.timeRange,
@@ -313,7 +342,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
             }
 
             await _cloud.addTodo(
-              widget.settings.userRole,
+              "tong",
               cmd.cleanTitle,
               ddlHours,
             );
@@ -338,7 +367,6 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
     );
   }
 
-  /// 将 ParsedVoiceCommand 的 DDL 日期与时刻换算为距离现在的剩余小时数（double）
   double _extractDeadlineHours(ParsedVoiceCommand cmd) {
     final now = DateTime.now();
     int hour = 23;
@@ -384,28 +412,43 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
   double _lastPartnerNudgeTs = 0.0;
   bool _partnerInit = false;
 
+  void _startSyncTimer() {
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(
+      const Duration(milliseconds: 2500),
+          (_) => _pullCloudData(),
+    );
+  }
+
   @override
   void initState() {
+    _navIndex = widget.initialNavIndex;
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadLocalCache();
     _pullCloudData();
     unawaited(_loadVoiceFabOffset());
-    _syncTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _pullCloudData());
+    _startSyncTimer();
     Future.delayed(const Duration(seconds: 2), _silentCheckUpdate);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_auth.syncProfileAndSpace());
       unawaited(_pullCloudData());
+      _startSyncTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _syncTimer?.cancel();
     }
   }
 
   Future<void> _loadLocalCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final rawJson = prefs.getString("aegis_cached_todos_v1");
+      final cacheKey = "aegis_cached_todos_${_auth.userId ?? 'guest'}";
+      final rawJson = prefs.getString(cacheKey);
       if (rawJson == null || rawJson.isEmpty) return;
 
       final decoded = jsonDecode(rawJson) as List<dynamic>;
@@ -413,14 +456,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
           .map((e) => TodoRow.from(e as Map))
           .where((r) => !_isNudgeRow(r))
           .toList();
-      final myRole = widget.settings.userRole;
-      final partnerRole = myRole == "tong" ? "ning" : "tong";
 
       if (mounted && _myRows.isEmpty && _partnerRows.isEmpty) {
-        final cachedMine = all.where((r) => r["owner"] == myRole).toList();
+        final cachedMine = all.where((r) => r["owner"] == "tong").toList();
         setState(() {
           _myRows = cachedMine;
-          _partnerRows = all.where((r) => r["owner"] == partnerRole).toList();
+          _partnerRows = all.where((r) => r["owner"] == "ning").toList();
         });
         unawaited(NotificationService.instance.syncTodoReminders(
           cachedMine,
@@ -441,24 +482,89 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
     try {
       final info = await GiteeUpdater().checkForUpdate();
       if (info != null && mounted) {
-        showGoldenToast(context, "发现新版本 ${info.version}", "前往「设置 → 检查更新」即可一键升级");
+        unawaited(InboxService.instance.addMessage(
+          type: InboxType.system,
+          title: "发现新版本 ${info.version}",
+          body: "前往「设置 → 检查更新」即可查看更新内容并升级。",
+        ));
+      }
+    } catch (_) {}
+  }
+
+  /// 接收后台保活服务在息屏/后台期间已经弹窗提醒过的轻敲记录，补录入收件箱
+  Future<void> _drainBackgroundPendingNudges(
+      SharedPreferences prefs, String uid) async {
+    final pendingKey = "aegis_bg_pending_nudges_$uid";
+    final raw = prefs.getString(pendingKey);
+    if (raw == null || raw.isEmpty) return;
+    await prefs.remove(pendingKey);
+
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      for (final item in list) {
+        if (item is! Map) continue;
+        final title = (item["title"] ?? "").toString();
+        final body = (item["body"] ?? "").toString();
+        final isLove = item["isLove"] == true;
+        if (title.isEmpty) continue;
+
+        unawaited(InboxService.instance.addMessage(
+          type: InboxType.nudge,
+          title: title,
+          body: body,
+        ));
+        if (mounted && isLove && _auth.isLoveEasterEggAllowed) {
+          RomanticHeartOverlay.show(context, customMessage: body);
+        }
       }
     } catch (_) {}
   }
 
   Future<void> _pullCloudData() async {
+    if (!_auth.isLoggedIn) return;
     try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final uid = _auth.userId ?? "guest";
+      final sharedNudgeTsKey = "aegis_last_partner_nudge_ts_$uid";
+
+      // 同步后台保活服务已处理的时间戳与收件箱补录，防止前后台重复弹窗
+      final bgSavedTs = prefs.getDouble(sharedNudgeTsKey);
+      if (bgSavedTs != null && bgSavedTs > _lastPartnerNudgeTs) {
+        _lastPartnerNudgeTs = bgSavedTs;
+      }
+      await _drainBackgroundPendingNudges(prefs, uid);
+
+      _profileSyncTick++;
+      if (_profileSyncTick % 2 == 1) {
+        final prevRaw = _auth.rawPartnerNickname;
+        await _auth.syncProfileAndSpace();
+        final currRaw = _auth.rawPartnerNickname;
+        if (prevRaw != null &&
+            currRaw != null &&
+            prevRaw != currRaw &&
+            _auth.hasPartner) {
+          final remarkNote = (_auth.partnerRemark ?? "").isNotEmpty
+              ? "（当前仍显示你的专属备注「${_auth.partnerRemark}」）"
+              : "，可点击下方按钮为对方设置专属备注";
+          unawaited(InboxService.instance.addMessage(
+            type: InboxType.rename,
+            title: "对方修改了个人昵称",
+            body: "「$prevRaw」已将个人昵称更改为「$currRaw」$remarkNote",
+          ));
+        }
+      }
+
       final allRaw = await _cloud.fetchAll();
-      final myRole = widget.settings.userRole;
-      final partnerRole = myRole == "tong" ? "ning" : "tong";
-      final partnerName = myRole == "tong" ? "成员B" : "成员A";
+      final partnerName = _auth.partnerNickname ?? "搭档";
+      final myDisplayName = _auth.nickname ?? "你";
       final isDndNow = widget.settings.isInDndPeriod;
 
-      // 1. 提取对方的心跳轻敲 / 隔空爱心雨信号行并触发动效与通知
+      // 1. 提取对方的轻敲 / 专属爱心雨信号行，写入收件箱并弹出「收到」横幅
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
       for (final r in allRaw) {
-        if (r["owner"] == partnerRole && _isNudgeRow(r)) {
+        if (r["owner"] == "ning" && _isNudgeRow(r)) {
           final title = (r["title"] ?? "").toString();
           if (title == "__AEGIS_SNAP_REQ__" || title == "__AEGIS_SNAP_RES__") {
             continue;
@@ -472,28 +578,48 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
       }
 
       if (!_partnerInit) {
-        _lastPartnerNudgeTs = latestPartnerNudgeTs;
+        if (latestPartnerNudgeTs > _lastPartnerNudgeTs) {
+          _lastPartnerNudgeTs = latestPartnerNudgeTs;
+        }
+        await prefs.setDouble(sharedNudgeTsKey, _lastPartnerNudgeTs);
       } else if (latestPartnerNudgeTs > _lastPartnerNudgeTs + 0.1) {
         _lastPartnerNudgeTs = latestPartnerNudgeTs;
-        final isLoveSignal = latestPartnerNudgeTitle == "__AEGIS_LOVE_NUDGE__";
+        await prefs.setDouble(sharedNudgeTsKey, latestPartnerNudgeTs);
+
+        final isLoveSignal = _auth.isLoveEasterEggAllowed &&
+            latestPartnerNudgeTitle == "__AEGIS_LOVE_NUDGE__";
+        final toastTitle =
+        isLoveSignal ? "收到$partnerName的爱心雨" : "收到$partnerName的轻敲";
+        final toastBody = isLoveSignal
+            ? "$partnerName对你说：$myDisplayName，我也超级爱你❤️"
+            : "$partnerName轻敲了你一下";
 
         if (!isDndNow) {
           unawaited(HapticEngine.instance.heartbeatNudge());
-          unawaited(NotificationService.instance.notifyPartnerNudge(partnerName));
+          unawaited(NotificationService.instance.notifyPartnerNudge(
+            partnerName,
+            isLove: isLoveSignal,
+            customBody: toastBody,
+          ));
         }
 
+        unawaited(InboxService.instance.addMessage(
+          type: InboxType.nudge,
+          title: toastTitle,
+          body: toastBody,
+        ));
+
         if (mounted) {
+          showGoldenToast(
+            context,
+            toastTitle,
+            toastBody,
+            direction: ToastDirection.received,
+          );
           if (isLoveSignal) {
-            final myDisplayName = myRole == "tong" ? "成员A" : "成员B";
             RomanticHeartOverlay.show(
               context,
-              customMessage: "$partnerName对你说：$myDisplayName，我也超级爱你❤️",
-            );
-          } else {
-            showGoldenToast(
-              context,
-              "收到$partnerName的心跳轻敲",
-              "对方刚刚在想你啦",
+              customMessage: toastBody,
             );
           }
         }
@@ -501,11 +627,13 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
 
       // 2. 过滤掉信号行，保持待办与日程纯净
       final all = allRaw.where((r) => !_isNudgeRow(r)).toList();
-      final mine = all.where((r) => r["owner"] == myRole).toList();
-      final partner = all.where((r) => r["owner"] == partnerRole).toList();
-      final partnerTodos = partner.where((r) => (r["source"] ?? "todo").toString() != "schedule").toList();
+      final mine = all.where((r) => r["owner"] == "tong").toList();
+      final partner = all.where((r) => r["owner"] == "ning").toList();
+      final partnerTodos = partner
+          .where((r) => (r["source"] ?? "todo").toString() != "schedule")
+          .toList();
 
-      // 2A. 伴侣完成待办通知（关联 notifyPartnerTodoDone 与夜间免打扰）
+      // 2A. 搭档完成待办 -> 收入收件箱并弹出「收到」横幅
       final currentPartnerDoneMap = <int, bool>{};
       for (final item in partnerTodos) {
         final id = item["id"] as int?;
@@ -525,12 +653,24 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
         }
 
         if (newlyCompletedTitles.isNotEmpty) {
-          final isAllDone = partnerTodos.isNotEmpty && partnerTodos.every((r) => r["is_done"] == true);
+          final isAllDone = partnerTodos.isNotEmpty &&
+              partnerTodos.every((r) => r["is_done"] == true);
+          final todoToastTitle =
+          isAllDone ? "$partnerName已清空全部待办" : "$partnerName完成了一条待办";
+          final todoToastBody =
+          newlyCompletedTitles.map((t) => "「$t」").join("、");
+
+          unawaited(InboxService.instance.addMessage(
+            type: InboxType.todo,
+            title: todoToastTitle,
+            body: todoToastBody,
+          ));
           if (mounted) {
             showGoldenToast(
               context,
-              isAllDone ? "$partnerName已清空全部待办" : "$partnerName完成了一条待办",
-              newlyCompletedTitles.map((t) => "「$t」").join("、"),
+              todoToastTitle,
+              todoToastBody,
+              direction: ToastDirection.received,
             );
           }
           if (!isDndNow) {
@@ -546,13 +686,16 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
         ..clear()
         ..addAll(currentPartnerDoneMap);
 
-      // 2B. 伴侣变更日程通知（关联 notifyPartnerScheduleChange 与夜间免打扰）
-      final partnerSchedules = partner.where((r) => (r["source"] ?? "todo").toString() == "schedule").toList();
+      // 2B. 搭档变更日程 -> 收入收件箱并弹出「收到」横幅
+      final partnerSchedules = partner
+          .where((r) => (r["source"] ?? "todo").toString() == "schedule")
+          .toList();
       final currentScheduleSigMap = <int, String>{};
       for (final item in partnerSchedules) {
         final id = item["id"] as int?;
         if (id != null) {
-          currentScheduleSigMap[id] = "${item["title"]}|${item["date_str"]}|${item["time_range"]}|${item["note"]}";
+          currentScheduleSigMap[id] =
+          "${item["title"]}|${item["date_str"]}|${item["time_range"]}|${item["note"]}";
         }
       }
 
@@ -567,12 +710,24 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
           }
         }
 
-        if (changedScheduleTitles.isNotEmpty && mounted) {
-          showGoldenToast(
-            context,
-            "$partnerName更新了日程安排",
-            changedScheduleTitles.map((t) => "「$t」").join("、"),
-          );
+        if (changedScheduleTitles.isNotEmpty) {
+          final schedToastTitle = "$partnerName更新了日程安排";
+          final schedToastBody =
+          changedScheduleTitles.map((t) => "「$t」").join("、");
+
+          unawaited(InboxService.instance.addMessage(
+            type: InboxType.schedule,
+            title: schedToastTitle,
+            body: schedToastBody,
+          ));
+          if (mounted) {
+            showGoldenToast(
+              context,
+              schedToastTitle,
+              schedToastBody,
+              direction: ToastDirection.received,
+            );
+          }
         }
       }
       _lastPartnerScheduleSigMap
@@ -588,15 +743,14 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
         });
       }
 
-      // 夜间免打扰时段内暂停同步本地闹钟提醒
       if (!isDndNow) {
         unawaited(NotificationService.instance.syncTodoReminders(
           mine,
           widget.settings.remindBeforeMinutes,
         ));
       }
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString("aegis_cached_todos_v1", jsonEncode(all));
+      final cacheKey = "aegis_cached_todos_$uid";
+      await prefs.setString(cacheKey, jsonEncode(all));
     } catch (_) {}
   }
 
@@ -604,7 +758,6 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
     if (_collapseHeader == collapsed || !mounted) return;
 
     final now = DateTime.now();
-    // 仅在“折叠”方向防抖，恢复展开（collapsed == false）时立即执行，确保滑回顶部绝不卡死
     if (collapsed && now.difference(_lastHeaderToggleAt).inMilliseconds < 320) {
       return;
     }
@@ -639,6 +792,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
       SettingPage(
         settings: widget.settings,
         onSyncNow: _pullCloudData,
+        onOpenSpacePairing: widget.onOpenSpacePairing,
       ),
     ];
 
@@ -692,7 +846,6 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
               ],
             ),
           ),
-          // 底部液体玻璃导航栏
           Positioned(
             left: 0,
             right: 0,
@@ -706,7 +859,6 @@ class _MainHomeScreenState extends State<MainHomeScreen> with WidgetsBindingObse
             )
                 : navBar,
           ),
-          // 可自由拖动、默认右下角、松手自动吸附左右边缘的语音悬浮球 + 独立状态气泡
           Builder(
             builder: (context) {
               const double fabSize = 52.0;

@@ -182,12 +182,13 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                 padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
                 child: Row(
                   children: [
-                    const Icon(Icons.auto_awesome, color: Color(0xFFFBBF24), size: 20),
+
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        "首页看板与纪念日设置",
-                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+                        "贴士与纪念日设置",
+                        style: TextStyle(
+                            fontSize: 16.5, fontWeight: FontWeight.bold),
                       ),
                     ),
                     IconButton(
@@ -202,24 +203,7 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                   children: [
-                    // 1. 顶部 Tips 展示开关
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text("显示首页顶部 Tips 轮播", style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                        subtitle: const Text("关闭后首页顶部将更加简洁", style: TextStyle(fontSize: 12)),
-                        value: s.showTipsBanner,
-                        onChanged: s.setShowTipsBanner,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // 2. 纪念日 / 重要日子开关与设置
+                    // 1. 纪念日 / 重要日子开关与设置
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -231,12 +215,21 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                         children: [
                           SwitchListTile.adaptive(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text("展示纪念日 / 重要日子", style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                            subtitle: const Text("开启后可自动计算累计天数并加入轮播", style: TextStyle(fontSize: 12)),
+                            title: const Text(
+                              "展示纪念日 / 重要日子",
+                              style: TextStyle(
+                                  fontSize: 14.5, fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              "开启后可自动计算累计天数并加入轮播",
+                              style: TextStyle(fontSize: 12),
+                            ),
                             value: s.enableMilestone,
                             onChanged: (v) async {
                               await s.setEnableMilestone(v);
-                              if (v && s.milestoneDate == null && context.mounted) {
+                              if (v &&
+                                  s.milestoneDate == null &&
+                                  context.mounted) {
                                 await _pickMilestoneDate();
                               }
                             },
@@ -245,11 +238,14 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                             const Divider(height: 16),
                             Row(
                               children: [
-                                const Text("起始日期", style: TextStyle(fontSize: 13.5)),
+                                const Text("起始日期",
+                                    style: TextStyle(fontSize: 13.5)),
                                 const Spacer(),
                                 FilledButton.tonalIcon(
                                   onPressed: _pickMilestoneDate,
-                                  icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                                  icon: const Icon(
+                                      Icons.calendar_today_rounded,
+                                      size: 15),
                                   label: Text(
                                     s.milestoneDate == null
                                         ? "点击选择日期"
@@ -272,7 +268,7 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                             TextField(
                               controller: _badgeCtrl,
                               decoration: const InputDecoration(
-                                labelText: "专属称号（如：同行伙伴 / 考研搭子）",
+                                labelText: "专属昵称（如：同行伙伴 / 考研搭子）",
                                 isDense: true,
                                 border: OutlineInputBorder(),
                               ),
@@ -284,104 +280,74 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                     ),
                     const SizedBox(height: 14),
 
-                    // 3. 预设 Tips 内容池勾选
-                    if (s.showTipsBanner) ...[
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              "预设语录内容包",
-                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 4),
-                            CheckboxListTile(
-                              contentPadding: EdgeInsets.zero,
-                              dense: true,
-                              title: const Text("专注与健康关怀提醒"),
-                              subtitle: const Text("喝水休息、完成待办鼓励等通用提示"),
-                              value: s.enabledTipCategories.contains('encouragement'),
-                              onChanged: (v) => s.toggleTipCategory('encouragement', v ?? false),
-                            ),
-                            CheckboxListTile(
-                              contentPadding: EdgeInsets.zero,
-                              dense: true,
-                              title: const Text("双人搭档互动语录"),
-                              subtitle: const Text("适合情侣、室友或学习搭子的暖心提示"),
-                              value: s.enabledTipCategories.contains('partner'),
-                              onChanged: (v) => s.toggleTipCategory('partner', v ?? false),
-                            ),
-                          ],
-                        ),
+                    // 2. 用户自定义语录管理
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      const SizedBox(height: 14),
-
-                      // 4. 用户自定义语录管理
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    "我的自定义语录",
-                                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                TextButton.icon(
-                                  onPressed: () => _showTipEditorDialog(),
-                                  icon: Icon(Icons.add_rounded, size: 18, color: accent),
-                                  label: Text("新增一条", style: TextStyle(color: accent)),
-                                ),
-                              ],
-                            ),
-                            if (s.customTips.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
                                 child: Text(
-                                  "暂无自定义语录，点击右上角「新增一条」吧~",
-                                  style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                                  "我的自定义语录",
+                                  style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600),
                                 ),
-                              )
-                            else
-                              ...List.generate(s.customTips.length, (i) {
-                                return ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  dense: true,
-                                  title: Text(
-                                    s.customTips[i],
-                                    style: const TextStyle(fontSize: 13.5),
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(Icons.edit_outlined, size: 18),
-                                        onPressed: () => _showTipEditorDialog(editIndex: i),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
-                                        onPressed: () => s.removeCustomTip(i),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                          ],
-                        ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => _showTipEditorDialog(),
+                                icon: Icon(Icons.add_rounded,
+                                    size: 18, color: accent),
+                                label: Text("新增一条",
+                                    style: TextStyle(color: accent)),
+                              ),
+                            ],
+                          ),
+                          if (s.customTips.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: Text(
+                                "暂无自定义语录，点击右上角「新增一条」吧~",
+                                style: TextStyle(
+                                    fontSize: 12.5, color: Colors.grey),
+                              ),
+                            )
+                          else
+                            ...List.generate(s.customTips.length, (i) {
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: Text(
+                                  s.customTips[i],
+                                  style: const TextStyle(fontSize: 13.5),
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined,
+                                          size: 18),
+                                      onPressed: () =>
+                                          _showTipEditorDialog(editIndex: i),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline,
+                                          size: 18, color: Colors.redAccent),
+                                      onPressed: () => s.removeCustomTip(i),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                        ],
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ),

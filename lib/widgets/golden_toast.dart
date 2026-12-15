@@ -5,12 +5,20 @@ import 'package:flutter/services.dart';
 OverlayEntry? _activeGoldenToast;
 Timer? _activeToastTimer;
 
-/// 高辨识度顶部流光消息提示横幅（支持弹簧滑入、流光扫过、倒计时进度条与上滑关闭）
+/// 消息方向类型：用于区分「我发出的」「我收到的」以及「系统常规提示」
+enum ToastDirection {
+  neutral,  // 默认系统提示（保持原有流光琥珀金 / 错误珊瑚红）
+  sent,     // 我发出的（天青蓝主题 + 右上发送图标）
+  received, // 我收到的（暖阳琥珀金主题 + 左下接收图标）
+}
+
+/// 高辨识度顶部流光消息提示横幅（支持方向双色区分、弹簧滑入、流光扫过、倒计时进度条与上滑关闭）
 void showGoldenToast(
     BuildContext context,
     String title,
     String subtitle, {
       Duration duration = const Duration(milliseconds: 3600),
+      ToastDirection direction = ToastDirection.neutral,
     }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
@@ -27,6 +35,7 @@ void showGoldenToast(
       title: title,
       subtitle: subtitle,
       duration: duration,
+      direction: direction,
       onDismissed: () {
         if (_activeGoldenToast == entry) {
           entry.remove();
@@ -44,12 +53,14 @@ class _GoldenToastBanner extends StatefulWidget {
   final String title;
   final String subtitle;
   final Duration duration;
+  final ToastDirection direction;
   final VoidCallback onDismissed;
 
   const _GoldenToastBanner({
     required this.title,
     required this.subtitle,
     required this.duration,
+    required this.direction,
     required this.onDismissed,
   });
 
@@ -112,16 +123,49 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
     final topPadding = MediaQuery.paddingOf(context).top;
     final screenWidth = MediaQuery.sizeOf(context).width;
 
-    // 针对错误/失败类提示自动切换为醒目珊瑚红主题，其余使用高对比流光琥珀金
+    // 1. 失败/异常类提示优先级最高，统一醒目珊瑚红
     final isError = widget.title.contains("失败") ||
         widget.title.contains("异常") ||
         widget.title.contains("缺少");
-    final primaryAccent =
-    isError ? const Color(0xFFEF4444) : const Color(0xFFF59E0B);
-    final secondaryAccent =
-    isError ? const Color(0xFFFB7185) : const Color(0xFFFBBF24);
 
-    final bgColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
+    late final Color primaryAccent;
+    late final Color secondaryAccent;
+    late final Color bgColor;
+    late final IconData leadingIcon;
+
+    if (isError) {
+      primaryAccent = const Color(0xFFEF4444);
+      secondaryAccent = const Color(0xFFFB7185);
+      bgColor = isDark ? const Color(0xFF2A161D) : const Color(0xFFFFF5F5);
+      leadingIcon = Icons.priority_high_rounded;
+    } else {
+      switch (widget.direction) {
+        case ToastDirection.sent:
+        // 我发出的：清澈天青蓝
+          primaryAccent = const Color(0xFF0284C7);
+          secondaryAccent = const Color(0xFF38BDF8);
+          bgColor = isDark ? const Color(0xFF0F2537) : const Color(0xFFF0F9FF);
+          leadingIcon = Icons.north_east_rounded;
+          break;
+
+        case ToastDirection.received:
+        // 我收到的：暖阳琥珀金
+          primaryAccent = const Color(0xFFD97706);
+          secondaryAccent = const Color(0xFFFBBF24);
+          bgColor = isDark ? const Color(0xFF291F12) : const Color(0xFFFFFBEB);
+          leadingIcon = Icons.south_west_rounded;
+          break;
+
+        case ToastDirection.neutral:
+        // 系统常规提示：保持原有风格
+          primaryAccent = const Color(0xFFF59E0B);
+          secondaryAccent = const Color(0xFFFBBF24);
+          bgColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
+          leadingIcon = Icons.notifications_active_rounded;
+          break;
+      }
+    }
+
     final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final subColor = isDark
         ? Colors.white.withValues(alpha: 0.78)
@@ -228,9 +272,7 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
                                           ],
                                         ),
                                         child: Icon(
-                                          isError
-                                              ? Icons.priority_high_rounded
-                                              : Icons.notifications_active_rounded,
+                                          leadingIcon,
                                           color: Colors.white,
                                           size: 20,
                                         ),

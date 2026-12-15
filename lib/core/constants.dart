@@ -3,7 +3,7 @@ import 'app_settings.dart';
 import 'env_config.dart';
 
 class AppConstants {
-  static const String appVersion = "1.0.0";
+  static const String appVersion = "1.0.0-beta.1";
   static const String releaseApiUrl = EnvConfig.updateCheckUrl;
   static const String repoWebUrl = EnvConfig.updateCheckUrl;
 

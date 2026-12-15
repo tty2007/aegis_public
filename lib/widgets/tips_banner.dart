@@ -144,11 +144,17 @@ class _TipsBannerState extends State<TipsBanner> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final rawMax = constraints.maxWidth;
+        if (rawMax.isNaN || (rawMax.isFinite && rawMax < 64.0)) {
+          return const SizedBox.shrink();
+        }
+
         final rawTextWidth = _measureTextWidth(context, text);
         final desiredBoxWidth = rawTextWidth + 48.0;
-        final maxAvailable =
-        constraints.maxWidth.isFinite ? constraints.maxWidth : desiredBoxWidth;
-        final targetWidth = desiredBoxWidth.clamp(64.0, maxAvailable);
+        final safeMax = rawMax.isFinite
+            ? (rawMax < 64.0 ? 64.0 : rawMax)
+            : (desiredBoxWidth < 64.0 ? 64.0 : desiredBoxWidth);
+        final targetWidth = desiredBoxWidth.clamp(64.0, safeMax);
 
         return GestureDetector(
           onTap: () {
@@ -167,11 +173,11 @@ class _TipsBannerState extends State<TipsBanner> {
                 colors: isDark
                     ? [
                   const Color(0xFF1E293B).withValues(alpha: 0.88),
-                  const Color(0xFF2D1E38).withValues(alpha: 0.88)
+                  const Color(0xFF2D1E38).withValues(alpha: 0.88),
                 ]
                     : [
                   Colors.white.withValues(alpha: 0.92),
-                  const Color(0xFFF0F7FF).withValues(alpha: 0.92)
+                  const Color(0xFFF0F7FF).withValues(alpha: 0.92),
                 ],
               ),
               border: Border.all(
@@ -181,7 +187,8 @@ class _TipsBannerState extends State<TipsBanner> {
             ),
             child: Row(
               children: [
-                const Icon(Icons.auto_awesome, size: 14, color: Color(0xFFFBBF24)),
+                const Icon(Icons.auto_awesome,
+                    size: 14, color: Color(0xFFFBBF24)),
                 const SizedBox(width: 6),
                 Expanded(
                   child: AnimatedOpacity(
