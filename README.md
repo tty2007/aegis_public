@@ -1,17 +1,98 @@
-# aegis_mobile
+# Aegis
 
-A new Flutter project.
+**Aegis** 是一款基于 **Flutter + Supabase** 构建的双人协作待办、月历日程与专注计时应用。支持个人独立使用，也可通过 6 位空间码与学习搭子、情侣、闺蜜或兄弟绑定双人空间，实现待办进度共享、日程同步、实时轻敲互动与语音速记。
 
-## Getting Started
+---
 
-This project is a starting point for a Flutter application.
+## 核心功能
 
-A few resources to get you started if this is your first Flutter project:
+### 1. 双人共享空间与实时互动
+* **快捷配对**：支持生成与复制配对口令（`#XXXXXX#`），打开应用自动识别剪贴板邀请码一键加入；支持随时自主退出并完整保留个人数据。
+* **多关系主题**：内置 **学习搭子**、**情侣**、**闺蜜**、**兄弟** 四种空间关系模式，自动切换轻敲按钮配色与互动文案。
+* **轻敲与动态收件箱**：一键向对方发送轻敲信号，支持搭档在线/活跃状态检测；收件箱自动归集收发轻敲、贴士更新、待办完成及日程变更记录，并支持为搭档设置仅本机可见的专属备注。
+* **顶部看板与自动天数**：支持自定义多条顶部轮播贴士，内置 `[YYYY-MM-DD至今天数]` 语法自动换算重要日子累计天数，并在搭档更新贴士时实时推送。
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+### 2. 日常待办与 3D 物理交互
+* **双视图切换**：支持经典列表视图与 **3D 倾斜块状卡片** 网格视图一键切换。
+* **物理惯性拖拽排序**：列表模式下长按左侧握把可自由调整同状态待办顺序，配备 3D 悬浮倾斜光影与跨状态防误排回弹动画。
+* **截止提醒与顺延**：支持设置精确到分钟的 DDL 提醒、过期自动顺延至今日、已完成待办按周期自动清理，以及只读查看搭档待办完成环。
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+### 3. 语音速记与月历番茄钟
+* **悬浮语音速记**：全局可拖拽吸附边缘的语音麦克风按钮，长按说话即可自动提取时间与截止日期，直接创建待办或日程。
+* **月历日程**：按日管理学业与日常安排，支持默认提前提醒时间与双端变更通知。
+* **番茄钟与成就系统**：内置番茄钟专注计时，累计解锁「待办执行力」「心流大师」「朝夕相伴」等阶段成就。
+
+### 4. 高效增量同步与自动化发版
+* **低开销云端同步**：基于 `updated_at` 游标增量轮询、软删除标记与 `Dio` 连接池复用，兼顾实时性与省电表现，支持自定义夜间免打扰时段。
+* **双平台自动发版**：内置 `release.py` 脚本，自动递增构建号、编译 Release APK、同步推送 Git 仓库并发布至 GitHub Releases 与 Gitee 发行版（支持应用内自动检测更新）。
+
+---
+
+## 技术栈
+
+| 类别 | 技术选型 |
+| :--- | :--- |
+| **前端框架** | Flutter (Material 3 · 浅色/深色主题自适应) |
+| **后端与同步** | Supabase (Auth 邮箱认证 · PostgREST 增量同步 · `pg_cron` 定时清理) |
+| **网络与存储** | Dio (连接池复用) · SharedPreferences (本地缓存与排序持久化) |
+| **系统能力** | 语音识别 · 本地定时通知 · 后台保活 · 自定义触觉反馈引擎 |
+| **构建与发布** | Python 3 (`requests`) · GitHub API · Gitee OpenAPI |
+
+---
+
+## 目录结构
+
+```text
+lib/
+├── core/                  # 全局设置、常量配置、空间关系主题、Gitee 自动更新器
+├── pages/                 # 登录配对、日常待办、月历日程、番茄钟、设置页
+├── services/              # 账号与空间服务、云端增量同步、收件箱、通知、触觉与后台保活
+├── widgets/               # 毛玻璃卡片、悬浮导航栏、语音速记球、轻敲按钮、收件箱与配对弹窗
+└── main.dart              # 应用入口、生命周期管理与增量轮询调度
+release.py                 # 一键版本号递增、APK 打包与双平台发布脚本
+```
+
+---
+
+## 快速开始
+
+### 1. 环境准备
+* Flutter SDK `>= 3.19.0`（支持 Android 构建）
+* Python `>= 3.10`（如需使用自动化发版脚本，需安装 `pip install requests`）
+* 一个已配置 `profiles`、`spaces`、`items` 数据表的 Supabase 项目
+
+### 2. 本地运行与编译
+```bash
+# 安装依赖
+flutter pub get
+
+# 调试运行（如未在 constants.dart 中写死密钥，可通过 dart-define 注入）
+flutter run \
+  --dart-define=SUPABASE_URL=你的Supabase项目URL \
+  --dart-define=SUPABASE_ANON_KEY=你的Supabase_Anon_Key
+
+# 构建 Release 安装包
+flutter build apk --release
+```
+
+### 3. 一键打包与发布（GitHub + Gitee）
+在项目根目录创建 `.release.env` 文件并填入凭据：
+
+```env
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your-anon-key
+
+GITHUB_OWNER=你的GitHub用户名
+GITHUB_REPO=仓库名
+GITHUB_TOKEN=你的GitHub_Token
+
+GITEE_OWNER=你的Gitee用户名
+GITEE_REPO=仓库名
+GITEE_TOKEN=你的Gitee私人令牌
+```
+
+运行发布脚本，按提示输入主版本号与更新说明即可自动递增构建号并完成全流程发布：
+
+```bash
+python release.py
+```
