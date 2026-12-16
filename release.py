@@ -290,6 +290,7 @@ def update_supabase_app_config(env: dict, version: str, download_url: str, notes
         params={"on_conflict": "platform"},
         headers=headers,
         json={
+            "key": "release_android",
             "platform": "android",
             "latest_version": version,
             "download_url": download_url,
