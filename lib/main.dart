@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/app_settings.dart';
 import 'core/constants.dart';
@@ -25,12 +26,16 @@ import 'pages/schedule_page.dart';
 import 'pages/pomodoro_page.dart';
 import 'pages/setting_page.dart';
 import 'core/space_relation_theme.dart';
+import 'core/session_keeper.dart';
+import 'services/desktop_widget_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = AppSettings();
   await settings.init();
   await AuthSpaceService.instance.init();
+  SessionKeeper.instance.init();
+  await DesktopWidgetService.init();
   await InboxService.instance.init();
   await NotificationService.instance.init();
   await BackgroundKeepAlive.initAndStart();
@@ -57,8 +62,13 @@ class _AegisMobileAppState extends State<AegisMobileApp> {
     super.initState();
     _enteredHome = _auth.isLoggedIn;
     if (_auth.isLoggedIn) {
-      unawaited(_auth.syncProfileAndSpace());
+      unawaited(_initSessionAndProfile());
     }
+  }
+
+  Future<void> _initSessionAndProfile() async {
+    await SessionKeeper.instance.ensureValidSession();
+    await _auth.syncProfileAndSpace();
   }
 
   @override
@@ -160,6 +170,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   double _maxServerUpdatedAt = 0.0;
   bool _hasCompletedFullSync = false;
   Future<void>? _activePullFuture;
+  StreamSubscription<Uri?>? _widgetClickSub;
 
   Offset? _voiceFabOffset;
   bool _isDraggingVoiceFab = false;
@@ -218,6 +229,160 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     }
     _lastHeartbeatSentAt = now;
     unawaited(_cloud.sendHeartbeat().catchError((_) {}));
+  }
+
+  /// 处理来自桌面小组件的跳转路由（＋ 速记 / ⏱ 专注）
+  void _handleWidgetUri(Uri? uri) {
+    if (uri == null || uri.host != "widget" || !mounted) return;
+    if (uri.path == "/pomodoro") {
+      setState(() {
+        _collapseHeader = false;
+        _navIndex = 2;
+      });
+    } else if (uri.path == "/quick_add") {
+      setState(() {
+        _collapseHeader = false;
+        _navIndex = 0;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showQuickAddSheet();
+        }
+      });
+    }
+  }
+
+  /// 桌面点击「＋ 速记」后弹出的极简待办速记面板
+  Future<void> _showQuickAddSheet() async {
+    final controller = TextEditingController();
+    double? selectedDdlHours;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                  borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.bolt_rounded,
+                            color: Color(0xFF0284C7), size: 20),
+                        const SizedBox(width: 6),
+                        const Text(
+                          "桌面速记待办",
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+                        Text(
+                          "也可长按右下角麦克风语音录入",
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: isDark ? Colors.white54 : Colors.black45,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: controller,
+                      autofocus: true,
+                      textInputAction: TextInputAction.done,
+                      decoration: InputDecoration(
+                        hintText: "输入要记录的待办事项...",
+                        filled: true,
+                        fillColor: isDark
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFFF1F5F9),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      onSubmitted: (_) async {
+                        final text = controller.text.trim();
+                        if (text.isEmpty) return;
+                        Navigator.pop(ctx);
+                        await _submitQuickTodo(text, selectedDdlHours);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        for (final opt in const [
+                          ("无DDL", null),
+                          ("2小时内", 2.0),
+                          ("今晚截止", 8.0),
+                          ("明天", 24.0),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(opt.$1,
+                                  style: const TextStyle(fontSize: 12)),
+                              selected: selectedDdlHours == opt.$2,
+                              onSelected: (_) => setModalState(
+                                      () => selectedDdlHours = opt.$2),
+                            ),
+                          ),
+                        const Spacer(),
+                        FilledButton(
+                          onPressed: () async {
+                            final text = controller.text.trim();
+                            if (text.isEmpty) return;
+                            Navigator.pop(ctx);
+                            await _submitQuickTodo(text, selectedDdlHours);
+                          },
+                          child: const Text("添加"),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _submitQuickTodo(String title, double? ddlHours) async {
+    try {
+      final valid = await SessionKeeper.instance.ensureValidSession();
+      if (!valid) {
+        if (mounted) {
+          showGoldenToast(context, "登录状态已过期", "请重新登录后再试");
+        }
+        return;
+      }
+      await _cloud.addTodo("tong", title, ddlHours);
+      if (mounted) {
+        showGoldenToast(context, "已速记待办", title);
+      }
+      await _pullCloudData();
+    } catch (_) {
+      if (mounted) {
+        showGoldenToast(context, "添加失败", "网络波动，未能保存到云端");
+      }
+    }
   }
 
   Widget _buildAnimatedTopBar() {
@@ -297,7 +462,21 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                         const SizedBox(width: 4),
                         PartnerNudgeButton(
                           myRole: "tong",
-                          onSendNudge: () => _cloud.sendNudge("tong"),
+                          onSendNudge: () async {
+                            final valid = await SessionKeeper.instance
+                                .ensureValidSession();
+                            if (!valid) {
+                              if (mounted) {
+                                showGoldenToast(
+                                  context,
+                                  "登录状态已过期",
+                                  "请重新登录后再发送轻敲",
+                                );
+                              }
+                              throw StateError("session_expired");
+                            }
+                            await _cloud.sendNudge("tong");
+                          },
                         ),
                       ],
                     ],
@@ -329,12 +508,24 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       },
       onLoveEasterEggTriggered: _auth.isLoveEasterEggAllowed
-          ? () => _cloud.sendNudge("tong", isLove: true)
+          ? () async {
+        final valid = await SessionKeeper.instance.ensureValidSession();
+        if (!valid) return;
+        await _cloud.sendNudge("tong", isLove: true);
+      }
           : null,
       onParsedCommand: (cmd) async {
         final dateStr =
             "${cmd.date.year.toString().padLeft(4, '0')}-${cmd.date.month.toString().padLeft(2, '0')}-${cmd.date.day.toString().padLeft(2, '0')}";
         try {
+          final valid = await SessionKeeper.instance.ensureValidSession();
+          if (!valid) {
+            if (mounted) {
+              showGoldenToast(context, "登录状态已过期", "请重新登录后再试");
+            }
+            return;
+          }
+
           if (cmd.isSchedule) {
             final defRemind = widget.settings.scheduleDefaultRemindMins;
             final noteTag = defRemind > 0 ? "[REMIND:$defRemind]" : "";
@@ -452,18 +643,28 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           _cloud.syncCustomTips(widget.settings.customTips).catchError((_) {}));
     }
     _loadLocalCache();
-    _reportPresenceHeartbeat(force: true);
-    _pullCloudData(forceFull: true);
+    unawaited(_resumeAndSync());
     unawaited(_loadVoiceFabOffset());
     _startSyncTimer();
     Future.delayed(const Duration(seconds: 2), _silentCheckUpdate);
+
+    // 监听来自桌面小组件的跳转动作（冷启动 + 热唤醒）
+    HomeWidget.initiallyLaunchedFromHomeWidget().then(_handleWidgetUri);
+    _widgetClickSub = HomeWidget.widgetClicked.listen(_handleWidgetUri);
+  }
+
+  /// 切回前台时先确保 Session 有效，再发送心跳与全量拉取
+  Future<void> _resumeAndSync() async {
+    final valid = await SessionKeeper.instance.ensureValidSession();
+    if (!valid || !mounted) return;
+    _reportPresenceHeartbeat(force: true);
+    await _pullCloudData(forceFull: true);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _reportPresenceHeartbeat(force: true);
-      unawaited(_pullCloudData(forceFull: true));
+      unawaited(_resumeAndSync());
       _startSyncTimer();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
@@ -492,13 +693,15 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           }
         }
         final cachedMine = all.where((r) => r["owner"] == "tong").toList();
+        final cachedPartner = all.where((r) => r["owner"] == "ning").toList();
         setState(() {
           _myRows = cachedMine;
-          _partnerRows = all.where((r) => r["owner"] == "ning").toList();
+          _partnerRows = cachedPartner;
         });
-        unawaited(NotificationService.instance.syncTodoReminders(
-          cachedMine,
-          widget.settings.remindBeforeMinutes,
+        unawaited(DesktopWidgetService.syncState(
+          myRows: cachedMine,
+          partnerRows: cachedPartner,
+          settings: widget.settings,
         ));
       }
     } catch (_) {}
@@ -507,6 +710,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _widgetClickSub?.cancel();
     widget.settings.onSyncCustomTips = null;
     _syncTimer?.cancel();
     super.dispose();
@@ -539,6 +743,9 @@ class _MainHomeScreenState extends State<MainHomeScreen>
 
   Future<void> _executePullCloudData({bool forceFull = false}) async {
     if (!_auth.isLoggedIn) return;
+    final valid = await SessionKeeper.instance.ensureValidSession();
+    if (!valid) return;
+
     _reportPresenceHeartbeat();
     try {
       _profileSyncTick++;
@@ -841,6 +1048,14 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           _partnerRows = partner;
         });
       }
+
+      unawaited(DesktopWidgetService.syncState(
+        myRows: mine,
+        partnerRows: partner,
+        settings: widget.settings,
+        partnerTip: latestPartnerTip,
+        isPartnerOnline: true,
+      ));
 
       if (!isDndNow) {
         unawaited(NotificationService.instance.syncTodoReminders(

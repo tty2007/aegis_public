@@ -77,6 +77,11 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
     unawaited(() async {
       try {
         await widget.onSendNudge();
+      } on StateError catch (e) {
+        if (e.message == "session_expired") return;
+        if (mounted) {
+          showGoldenToast(context, "轻敲发送失败", "网络波动，请稍后再试");
+        }
       } catch (_) {
         if (mounted) {
           showGoldenToast(context, "轻敲发送失败", "网络波动，请稍后再试");

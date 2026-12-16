@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants.dart';
+import '../core/session_keeper.dart';
 
 class AuthSpaceService extends ChangeNotifier {
   static final AuthSpaceService instance = AuthSpaceService._();
@@ -29,6 +30,7 @@ class AuthSpaceService extends ChangeNotifier {
   Dio? _cachedRestDio;
   int _relationUpdateSeq = 0;
   DateTime? _lastRelationMutatedAt;
+  Future<bool>? _refreshLock;
 
   /// 仅限专属双人账号开启隐藏爱心雨彩蛋
   bool get isLoveEasterEggAllowed {
@@ -67,7 +69,7 @@ class AuthSpaceService extends ChangeNotifier {
     return _cachedAuthDio!;
   }
 
-  /// 全局复用单例 Dio 与底层连接池，动态注入最新 Token，避免重复 TCP/TLS 握手
+  /// 全局复用单例 Dio 与底层连接池，动态注入最新 Token，遇到 401 自动刷新并重放请求
   Dio _restDio({String? prefer}) {
     _cachedRestDio ??= Dio(BaseOptions(
       baseUrl: "${AppConstants.supabaseUrl}/rest/v1",
@@ -87,6 +89,22 @@ class AuthSpaceService extends ChangeNotifier {
             options.headers.remove("Authorization");
           }
           handler.next(options);
+        },
+        onError: (err, handler) async {
+          if (err.response?.statusCode == 401 &&
+              err.requestOptions.extra["_retried401"] != true) {
+            err.requestOptions.extra["_retried401"] = true;
+            final refreshed =
+            await SessionKeeper.instance.ensureValidSession(forceRefresh: true);
+            if (refreshed && accessToken != null && accessToken!.isNotEmpty) {
+              err.requestOptions.headers["Authorization"] = "Bearer $accessToken";
+              try {
+                final retryResp = await _cachedRestDio!.fetch(err.requestOptions);
+                return handler.resolve(retryResp);
+              } catch (_) {}
+            }
+          }
+          handler.next(err);
         },
       ));
 
@@ -118,15 +136,23 @@ class AuthSpaceService extends ChangeNotifier {
     partnerRemark = _prefs.getString("auth_partner_remark");
     lastIgnoredClipCode = _prefs.getString("auth_last_ignored_clip");
 
-    // 立即通知界面使用本地缓存进入主页，Token 刷新放到后台静默执行
+    // 立即通知界面使用本地缓存进入主页，后台交由 SessionKeeper 统一按需刷新
     notifyListeners();
     if (refreshToken != null && refreshToken!.isNotEmpty) {
-      Future.microtask(tryRefreshSession);
+      Future.microtask(() => SessionKeeper.instance.ensureValidSession());
     }
   }
 
-  /// 启动时静默刷新 Token，避免过期掉线
-  Future<bool> tryRefreshSession() async {
+  /// 带并发合并锁的静默刷新：仅当服务端明确返回 refresh_token 失效时才登出，弱网超时保留现状
+  Future<bool> tryRefreshSession({bool syncAfterRefresh = true}) {
+    if (_refreshLock != null) return _refreshLock!;
+    final future = _executeRefreshSession(syncAfterRefresh: syncAfterRefresh)
+        .whenComplete(() => _refreshLock = null);
+    _refreshLock = future;
+    return future;
+  }
+
+  Future<bool> _executeRefreshSession({bool syncAfterRefresh = true}) async {
     if (refreshToken == null || refreshToken!.isEmpty) return false;
     try {
       final resp = await _authDio().post(
@@ -135,8 +161,17 @@ class AuthSpaceService extends ChangeNotifier {
         data: {"refresh_token": refreshToken},
       );
       await _saveSessionFromJson(resp.data);
-      await syncProfileAndSpace();
+      if (syncAfterRefresh) {
+        await syncProfileAndSpace();
+      }
       return true;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      // 只有服务端明确拒绝 refresh_token（400/401）时才判定登录彻底过期
+      if (status == 400 || status == 401) {
+        await signOut();
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -355,10 +390,6 @@ class AuthSpaceService extends ChangeNotifier {
 
     try {
       await runSync();
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        await runSync();
-      }
     } catch (_) {}
   }
 
@@ -375,39 +406,16 @@ class AuthSpaceService extends ChangeNotifier {
     notifyListeners();
     unawaited(_prefs.setString("auth_space_relation", newType));
 
-    Future<void> doPatch() async {
+    try {
       await _restDio(prefer: "return=minimal").patch(
         "/spaces",
         queryParameters: {"id": "eq.$spaceId"},
         data: {"relation_type": newType},
       );
-    }
-
-    try {
-      await doPatch();
       if (seq == _relationUpdateSeq) {
         _lastRelationMutatedAt = DateTime.now();
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        if (seq != _relationUpdateSeq) return;
-        try {
-          await doPatch();
-          if (seq == _relationUpdateSeq) {
-            _lastRelationMutatedAt = DateTime.now();
-          }
-          return;
-        } on DioException catch (retryErr) {
-          if (seq == _relationUpdateSeq) {
-            relationType = prev;
-            await _prefs.setString("auth_space_relation", prev);
-            notifyListeners();
-            throw _parseSpaceOpError(retryErr);
-          }
-          return;
-        }
-      }
-      // 仅当仍是最后一次点击时才回滚，避免连点时旧请求覆盖新选项
       if (seq == _relationUpdateSeq) {
         relationType = prev;
         await _prefs.setString("auth_space_relation", prev);
@@ -423,7 +431,7 @@ class AuthSpaceService extends ChangeNotifier {
     if (code.length != 6) throw "请输入完整的 6 位邀请码";
     if (code == inviteCode) throw "你已经在这个空间里啦";
 
-    Future<void> runJoin() async {
+    try {
       final dio = _restDio();
 
       // 1. 校验邀请码并获取目标 space_id 与关系类型
@@ -489,19 +497,7 @@ class AuthSpaceService extends ChangeNotifier {
       rawPartnerNickname = foundPartnerName;
       await _persistSpaceCache();
       notifyListeners();
-    }
-
-    try {
-      await runJoin();
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        try {
-          await runJoin();
-          return;
-        } on DioException catch (retryErr) {
-          throw _parseSpaceOpError(retryErr);
-        }
-      }
       throw _parseSpaceOpError(e);
     }
   }
@@ -510,7 +506,7 @@ class AuthSpaceService extends ChangeNotifier {
   Future<void> leaveDualSpace() async {
     if (!isLoggedIn || !hasPartner) return;
 
-    Future<void> runLeave() async {
+    try {
       final newCode = _generate6DigitCode();
 
       // 1. 创建新的独立个人空间
@@ -545,19 +541,7 @@ class AuthSpaceService extends ChangeNotifier {
       await _prefs.remove("auth_partner_remark");
       await _persistSpaceCache();
       notifyListeners();
-    }
-
-    try {
-      await runLeave();
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        try {
-          await runLeave();
-          return;
-        } on DioException catch (retryErr) {
-          throw _parseSpaceOpError(retryErr);
-        }
-      }
       throw _parseSpaceOpError(e);
     }
   }
@@ -585,8 +569,9 @@ class AuthSpaceService extends ChangeNotifier {
     final clean = newNickname.trim();
     if (clean.isEmpty || userId == null) return;
 
-    Future<Response> doUpsert() {
-      return _restDio().post(
+    Response resp;
+    try {
+      resp = await _restDio().post(
         "/profiles",
         queryParameters: {"on_conflict": "id"},
         options: Options(headers: {
@@ -598,17 +583,8 @@ class AuthSpaceService extends ChangeNotifier {
           if (spaceId != null && spaceId!.isNotEmpty) "space_id": spaceId,
         },
       );
-    }
-
-    Response resp;
-    try {
-      resp = await doUpsert();
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        resp = await doUpsert();
-      } else {
-        throw _parseAuthError(e);
-      }
+      throw _parseAuthError(e);
     }
 
     final rows = resp.data is List ? resp.data as List : const [];
@@ -660,7 +636,7 @@ class AuthSpaceService extends ChangeNotifier {
     if (!isLoggedIn || userId == null) return;
     final uid = userId!;
 
-    Future<void> executeDelete() async {
+    try {
       final dio = _restDio(prefer: "return=minimal");
       // 1. 删除本人名下的待办、日程与信号记录
       await dio.delete(
@@ -674,16 +650,8 @@ class AuthSpaceService extends ChangeNotifier {
       );
       // 3. 调用 Supabase RPC 彻底删除 auth.users 登录账号
       await dio.post("/rpc/delete_own_account");
-    }
-
-    try {
-      await executeDelete();
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
-        await executeDelete();
-      } else {
-        throw _parseAuthError(e);
-      }
+      throw _parseAuthError(e);
     }
 
     // 4. 清理本机所有用户缓存与个性化数据

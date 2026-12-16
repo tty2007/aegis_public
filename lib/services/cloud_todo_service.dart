@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../core/constants.dart';
+import '../core/session_keeper.dart';
 import 'auth_space_service.dart';
 
 typedef TodoMap = Map<String, dynamic>;
@@ -16,8 +17,8 @@ class CloudTodoService {
   Dio _buildDio({String? prefer}) {
     _cachedDio ??= Dio(BaseOptions(
       baseUrl: "${AppConstants.supabaseUrl}/rest/v1/items",
-      connectTimeout: const Duration(seconds: 5),
-      receiveTimeout: const Duration(seconds: 6),
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 8),
       headers: {
         "apikey": AppConstants.supabaseAnonKey,
         "Content-Type": "application/json",
@@ -34,6 +35,23 @@ class CloudTodoService {
             options.headers.remove("Authorization");
           }
           handler.next(options);
+        },
+        onError: (err, handler) async {
+          if (err.response?.statusCode == 401 &&
+              err.requestOptions.extra["_retried401"] != true) {
+            err.requestOptions.extra["_retried401"] = true;
+            final refreshed = await SessionKeeper.instance
+                .ensureValidSession(forceRefresh: true);
+            final newToken = _auth.accessToken;
+            if (refreshed && newToken != null && newToken.isNotEmpty) {
+              err.requestOptions.headers["Authorization"] = "Bearer $newToken";
+              try {
+                final retryResp = await _cachedDio!.fetch(err.requestOptions);
+                return handler.resolve(retryResp);
+              } catch (_) {}
+            }
+          }
+          handler.next(err);
         },
       ));
 
