@@ -273,18 +273,30 @@ def publish_gitee_and_clean_old(
 
 def update_supabase_app_config(env: dict, version: str, download_url: str, notes: str):
     sb_url = env.get("SUPABASE_URL", "").rstrip("/")
-    sb_key = env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_ANON_KEY", "")
-    if not sb_url or not sb_key or not download_url:
-        print("⚠️ 未配置 Supabase 密钥或下载链接为空，跳过 app_config 更新。")
+    # 优先读取新版 SUPABASE_SECRET_KEY (sb_secret_...)，兼容旧版变量名
+    sb_key = (
+            env.get("SUPABASE_SECRET_KEY")
+            or env.get("SUPABASE_SERVICE_ROLE_KEY")
+            or ""
+    ).strip()
+
+    if not sb_url or not download_url:
+        print("⚠️ 缺少 SUPABASE_URL 或下载链接为空，跳过 app_config 更新。")
+        return
+    if not sb_key:
+        print("⚠️ 未在 .release.env 中配置 SUPABASE_SECRET_KEY，跳过 app_config 更新。")
         return
 
     print("\n☁️ 正在同步最新版本号与下载直链至 Supabase app_config...")
     headers = {
         "apikey": sb_key,
-        "Authorization": f"Bearer {sb_key}",
         "Content-Type": "application/json",
         "Prefer": "resolution=merge-duplicates,return=minimal",
     }
+    # 新版 sb_secret_ 密钥仅通过 apikey 鉴权；仅当使用旧版 eyJ... JWT 密钥时才附加 Bearer 头
+    if sb_key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {sb_key}"
+
     resp = requests.post(
         f"{sb_url}/rest/v1/app_config",
         params={"on_conflict": "platform"},
