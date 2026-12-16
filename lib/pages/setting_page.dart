@@ -574,20 +574,76 @@ class _SettingPageState extends State<SettingPage> {
 
   void _showChangelogDialog() {
     HapticFeedback.selectionClick();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final history = AppConstants.changelogHistory;
+
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text("v${AppConstants.appVersion} 更新记录"),
-        content: const SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text("• 重绘计时表盘与外环流光游标", style: TextStyle(height: 1.6)),
-              Text("• 新增全屏沉浸倒计时与呼吸光效", style: TextStyle(height: 1.6)),
-              Text("• 支持翻转屏幕朝下自动开始/拿起暂停专注", style: TextStyle(height: 1.6)),
-              Text("• 支持自定义个人昵称与单双人空间切换", style: TextStyle(height: 1.6)),
-            ],
+        title: Row(
+          children: [
+            Icon(Icons.history_rounded, size: 20, color: accent),
+            const SizedBox(width: 8),
+            const Text("版本更新记录"),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (int i = 0; i < history.length; i++) ...[
+                  if (i > 0) const Divider(height: 22),
+                  Row(
+                    children: [
+                      Text(
+                        "v${history[i]['version'] ?? ''}",
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: i == 0 ? accent : null,
+                        ),
+                      ),
+                      if (i == 0) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            "当前版本",
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      Text(
+                        history[i]['date'] ?? '',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    history[i]['notes'] ?? '',
+                    style: const TextStyle(fontSize: 13, height: 1.6),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
         actions: [

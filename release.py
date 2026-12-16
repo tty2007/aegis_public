@@ -1,3 +1,4 @@
+import datetime
 import os
 import re
 import subprocess
@@ -10,6 +11,7 @@ ENV_FILE = ROOT / ".release.env"
 PUBSPEC_FILE = ROOT / "pubspec.yaml"
 CONSTANTS_FILE = ROOT / "lib" / "core" / "constants.dart"
 APK_PATH = ROOT / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
+CHANGELOG_ANCHOR = "// [AUTO_CHANGELOG_ANCHOR]"
 
 
 def load_env() -> dict:
@@ -54,7 +56,17 @@ def build_next_version(raw_ver: str, cur_base: str, next_build: int) -> str:
     return f"{clean}+{next_build}"
 
 
-def sync_version(new_version: str) -> str:
+def _escape_dart_str(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("\r\n", "\n")
+        .replace("\n", "\\n")
+    )
+
+
+def sync_version_and_changelog(new_version: str, notes: str) -> str:
     pub_text = PUBSPEC_FILE.read_text(encoding="utf-8")
     pub_text = re.sub(
         r"^version:\s*.*$",
@@ -66,6 +78,8 @@ def sync_version(new_version: str) -> str:
     PUBSPEC_FILE.write_text(pub_text, encoding="utf-8")
 
     display_ver = new_version.split("+")[0]
+    today_str = datetime.date.today().isoformat()
+
     if CONSTANTS_FILE.exists():
         const_text = CONSTANTS_FILE.read_text(encoding="utf-8")
         const_text = re.sub(
@@ -73,9 +87,30 @@ def sync_version(new_version: str) -> str:
             f'static const String appVersion = "{display_ver}";',
             const_text,
         )
+
+        # 自动将新版本更新记录插入到 changelogHistory 顶部
+        if CHANGELOG_ANCHOR in const_text:
+            # 若同一版本号已存在旧条目，先移除避免重复
+            const_text = re.sub(
+                rf'\s*\{{\s*"version":\s*"{re.escape(display_ver)}",.*?\}},',
+                "",
+                const_text,
+                flags=re.DOTALL,
+            )
+            escaped_notes = _escape_dart_str(notes)
+            new_entry = (
+                f"{CHANGELOG_ANCHOR}\n"
+                f"    {{\n"
+                f'      "version": "{display_ver}",\n'
+                f'      "date": "{today_str}",\n'
+                f'      "notes": "{escaped_notes}",\n'
+                f"    }},"
+            )
+            const_text = const_text.replace(CHANGELOG_ANCHOR, new_entry, 1)
+
         CONSTANTS_FILE.write_text(const_text, encoding="utf-8")
 
-    print(f"✅ 已同步版本号: {new_version} (界面显示: v{display_ver})")
+    print(f"✅ 已同步版本号与更新记录: {new_version} (界面显示: v{display_ver})")
     return new_version
 
 
@@ -148,7 +183,7 @@ def publish_github(env: dict, tag: str, notes: str, is_prerelease: bool, apk_nam
 
 def publish_gitee_and_clean_old(
         env: dict, tag: str, notes: str, is_prerelease: bool, apk_name: str
-):
+) -> str:
     owner = env["GITEE_OWNER"]
     repo = env["GITEE_REPO"]
     token = env["GITEE_TOKEN"]
@@ -208,6 +243,39 @@ def publish_gitee_and_clean_old(
     up_resp.raise_for_status()
     download_url = up_resp.json().get("browser_download_url", "")
     print(f"✅ Gitee 发版成功！直接下载链接:\n   {download_url}")
+    return download_url
+
+
+def update_supabase_app_config(env: dict, version: str, download_url: str, notes: str):
+    sb_url = env.get("SUPABASE_URL", "").rstrip("/")
+    sb_key = env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_ANON_KEY", "")
+    if not sb_url or not sb_key or not download_url:
+        print("⚠️ 未配置 Supabase 密钥或下载链接为空，跳过 app_config 更新。")
+        return
+
+    print("\n☁️ 正在同步最新版本号与下载直链至 Supabase app_config...")
+    headers = {
+        "apikey": sb_key,
+        "Authorization": f"Bearer {sb_key}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=minimal",
+    }
+    resp = requests.post(
+        f"{sb_url}/rest/v1/app_config",
+        params={"on_conflict": "platform"},
+        headers=headers,
+        json={
+            "platform": "android",
+            "latest_version": version,
+            "download_url": download_url,
+            "release_notes": notes,
+            "force_update": False,
+            "enable_cloud_update": True,
+        },
+        timeout=20,
+    )
+    resp.raise_for_status()
+    print(f"✅ Supabase app_config 已更新为 v{version}")
 
 
 def main():
@@ -216,7 +284,6 @@ def main():
     next_build = cur_build + 1
     print(f"📌 当前版本: {cur_base}+{cur_build}（本次构建号将自动递增为 +{next_build}）")
 
-    # 1. 输入新主版本号（无需手填 +构建号；直接回车则沿用当前主版本号并递增构建号）
     if len(sys.argv) > 1 and sys.argv[1].strip():
         raw_ver = sys.argv[1].strip()
     else:
@@ -228,15 +295,14 @@ def main():
 
     target_ver = build_next_version(raw_ver, cur_base, next_build)
 
-    # 2. 输入更新日志
-    default_notes = "优化了一些内容"
+    default_notes = "优化了一些问题"
     if len(sys.argv) > 2 and sys.argv[2].strip():
         notes = sys.argv[2].strip()
     else:
         raw_notes = input(
-            f"🗒 请输入更新说明（直接回车使用默认）:\n   [{default_notes}]\n> "
+            f"🗒 请输入更新说明（支持用 \\n 换行，直接回车使用默认）:\n   [{default_notes}]\n> "
         ).strip()
-        notes = raw_notes if raw_notes else default_notes
+        notes = raw_notes.replace("\\n", "\n") if raw_notes else default_notes
 
     display_ver = target_ver.split("+")[0]
     tag = f"v{display_ver}"
@@ -247,17 +313,18 @@ def main():
     print(f"目标版本 : {target_ver} ({tag})")
     print(f"安装包名 : {apk_name}")
     print(f"预发布版 : {'是' if is_prerelease else '否'}")
-    print(f"更新说明 : {notes}")
+    print(f"更新说明 :\n{notes}")
     print("----------------------------------------")
     confirm = input("确认写入版本号并开始打包发布吗？[Y/n]: ").strip().lower()
     if confirm not in ("", "y", "yes"):
         sys.exit("已取消发版。")
 
-    sync_version(target_ver)
+    sync_version_and_changelog(target_ver, notes)
     build_apk(env)
     push_git(tag)
     publish_github(env, tag, notes, is_prerelease, apk_name)
-    publish_gitee_and_clean_old(env, tag, notes, is_prerelease, apk_name)
+    gitee_url = publish_gitee_and_clean_old(env, tag, notes, is_prerelease, apk_name)
+    update_supabase_app_config(env, display_ver, gitee_url, notes)
     print("\n🎉 全部流程执行完毕！")
 
 
