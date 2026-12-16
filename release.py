@@ -32,6 +32,12 @@ def run_cmd(cmd: list[str]):
     subprocess.run(cmd, cwd=ROOT, check=True, shell=(os.name == "nt"))
 
 
+def raise_with_detail(resp: requests.Response):
+    if not resp.ok:
+        print(f"❌ 接口返回异常 ({resp.status_code}): {resp.text}")
+        resp.raise_for_status()
+
+
 def get_current_version() -> tuple[str, int]:
     pub_text = PUBSPEC_FILE.read_text(encoding="utf-8")
     m = re.search(r"^version:\s*([^\s#]+)", pub_text, flags=re.MULTILINE)
@@ -88,9 +94,7 @@ def sync_version_and_changelog(new_version: str, notes: str) -> str:
             const_text,
         )
 
-        # 自动将新版本更新记录插入到 changelogHistory 顶部
         if CHANGELOG_ANCHOR in const_text:
-            # 若同一版本号已存在旧条目，先移除避免重复
             const_text = re.sub(
                 rf'\s*\{{\s*"version":\s*"{re.escape(display_ver)}",.*?\}},',
                 "",
@@ -142,14 +146,25 @@ def push_git(tag: str):
 def publish_github(env: dict, tag: str, notes: str, is_prerelease: bool, apk_name: str):
     owner = env["GITHUB_OWNER"]
     repo = env["GITHUB_REPO"]
+    base_api = f"https://api.github.com/repos/{owner}/{repo}"
     headers = {
         "Authorization": f"Bearer {env['GITHUB_TOKEN']}",
         "Accept": "application/vnd.github+json",
     }
 
+    # 若已存在同名 Tag 的 Release，先删除旧 Release 与旧 Tag 以便重新指向最新提交
+    existing = requests.get(
+        f"{base_api}/releases/tags/{tag}", headers=headers, timeout=20
+    )
+    if existing.status_code == 200:
+        old_id = existing.json()["id"]
+        print(f"\n♻️ 检测到 GitHub 已存在 {tag}，正在删除旧发行版以重新发布...")
+        requests.delete(f"{base_api}/releases/{old_id}", headers=headers, timeout=20)
+        requests.delete(f"{base_api}/git/refs/tags/{tag}", headers=headers, timeout=20)
+
     print("\n🚀 正在发布到 GitHub Releases...")
     resp = requests.post(
-        f"https://api.github.com/repos/{owner}/{repo}/releases",
+        f"{base_api}/releases",
         headers=headers,
         json={
             "tag_name": tag,
@@ -160,7 +175,7 @@ def publish_github(env: dict, tag: str, notes: str, is_prerelease: bool, apk_nam
         },
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_with_detail(resp)
     release_id = resp.json()["id"]
 
     upload_url = (
@@ -177,7 +192,7 @@ def publish_github(env: dict, tag: str, notes: str, is_prerelease: bool, apk_nam
             data=f,
             timeout=180,
         )
-    up.raise_for_status()
+    raise_with_detail(up)
     print(f"✅ GitHub 发版成功: {up.json().get('browser_download_url')}")
 
 
@@ -189,16 +204,26 @@ def publish_gitee_and_clean_old(
     token = env["GITEE_TOKEN"]
     base_api = f"https://gitee.com/api/v5/repos/{owner}/{repo}"
 
-    print("\n🧹 正在清理 Gitee 历史发行版中的旧 APK 附件...")
+    print("\n🧹 正在清理 Gitee 历史发行版中的旧 APK 附件与同名标签...")
     old_releases = requests.get(
         f"{base_api}/releases",
         params={"access_token": token, "page": 1, "per_page": 20},
         timeout=20,
     )
-    old_releases.raise_for_status()
+    raise_with_detail(old_releases)
     for rel in old_releases.json():
         rel_id = rel["id"]
         rel_tag = rel.get("tag_name", "")
+        if rel_tag == tag:
+            del_rel = requests.delete(
+                f"{base_api}/releases/{rel_id}",
+                params={"access_token": token},
+                timeout=20,
+            )
+            if del_rel.status_code in (200, 204):
+                print(f"   ♻️ 已删除 Gitee 同名旧发行版: {rel_tag}")
+            continue
+
         files_resp = requests.get(
             f"{base_api}/releases/{rel_id}/attach_files",
             params={"access_token": token},
@@ -230,7 +255,7 @@ def publish_gitee_and_clean_old(
         },
         timeout=30,
     )
-    create_resp.raise_for_status()
+    raise_with_detail(create_resp)
     new_rel_id = create_resp.json()["id"]
 
     with APK_PATH.open("rb") as f:
@@ -240,7 +265,7 @@ def publish_gitee_and_clean_old(
             files={"file": (apk_name, f, "application/vnd.android.package-archive")},
             timeout=180,
         )
-    up_resp.raise_for_status()
+    raise_with_detail(up_resp)
     download_url = up_resp.json().get("browser_download_url", "")
     print(f"✅ Gitee 发版成功！直接下载链接:\n   {download_url}")
     return download_url
@@ -274,7 +299,7 @@ def update_supabase_app_config(env: dict, version: str, download_url: str, notes
         },
         timeout=20,
     )
-    resp.raise_for_status()
+    raise_with_detail(resp)
     print(f"✅ Supabase app_config 已更新为 v{version}")
 
 
@@ -288,7 +313,7 @@ def main():
         raw_ver = sys.argv[1].strip()
     else:
         raw_ver = input(
-            f"📝 请输入新版本号（如 1.4.2，直接回车默认 {cur_base}，输入 q 退出）: "
+            f"📝 请输入新版本号（如 1.0.0-beta.3 或 1.0.0，直接回车默认 {cur_base}，输入 q 退出）: "
         ).strip()
         if raw_ver.lower() == "q":
             sys.exit("已取消发版。")
