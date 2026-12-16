@@ -24,19 +24,16 @@ class _TipsConfigSheet extends StatefulWidget {
 
 class _TipsConfigSheetState extends State<_TipsConfigSheet> {
   late final TextEditingController _titleCtrl;
-  late final TextEditingController _badgeCtrl;
 
   @override
   void initState() {
     super.initState();
     _titleCtrl = TextEditingController(text: widget.settings.milestoneTitle);
-    _badgeCtrl = TextEditingController(text: widget.settings.badgeTitle);
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
-    _badgeCtrl.dispose();
     super.dispose();
   }
 
@@ -50,6 +47,38 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
     );
     if (picked == null) return;
     await widget.settings.setMilestoneInfo(date: picked);
+  }
+
+  Future<void> _insertAutoDaysToken(
+      BuildContext dialogCtx,
+      TextEditingController ctrl,
+      ) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: dialogCtx,
+      initialDate: now,
+      firstDate: DateTime(1990, 1, 1),
+      lastDate: now,
+      helpText: "选择起始日期",
+    );
+    if (picked == null) return;
+
+    final y = picked.year.toString().padLeft(4, '0');
+    final m = picked.month.toString().padLeft(2, '0');
+    final d = picked.day.toString().padLeft(2, '0');
+    final token = "[$y-$m-${d}至今天数]";
+
+    final cur = ctrl.text;
+    final sel = ctrl.selection;
+    if (sel.isValid && sel.start >= 0) {
+      final next = cur.replaceRange(sel.start, sel.end, token);
+      ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: sel.start + token.length),
+      );
+    } else {
+      ctrl.text = "$cur$token";
+    }
   }
 
   Future<void> _showTipEditorDialog({int? editIndex}) async {
@@ -72,24 +101,19 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
               minLines: 2,
               autofocus: true,
               decoration: const InputDecoration(
-                hintText: "例如：从 {date} 到现在，已经一起走过 {days} 天啦~",
+                hintText: "写下想展示在顶部看板或发给搭档的句子~",
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
-            const Text(
-              "点击插入动态变量：",
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                _varChip(ctrl, "{days}", "累计天数"),
-                _varChip(ctrl, "{date}", "起始日期"),
-                _varChip(ctrl, "{title}", "日子名称"),
-              ],
+            ActionChip(
+              avatar: const Icon(Icons.calendar_today_rounded, size: 15),
+              label: const Text(
+                "插入自动天数",
+                style: TextStyle(fontSize: 12),
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _insertAutoDaysToken(ctx, ctrl),
             ),
           ],
         ),
@@ -119,28 +143,12 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
       await widget.settings.addCustomTip(text);
     }
     if (mounted) {
-      showGoldenToast(context, isEdit ? "语录已更新" : "已添加到轮播池", text);
+      showGoldenToast(
+        context,
+        isEdit ? "语录已更新" : "已添加到轮播池",
+        AppSettings.resolveTipText(text),
+      );
     }
-  }
-
-  Widget _varChip(TextEditingController ctrl, String token, String label) {
-    return ActionChip(
-      label: Text("$label $token", style: const TextStyle(fontSize: 11.5)),
-      visualDensity: VisualDensity.compact,
-      onPressed: () {
-        final cur = ctrl.text;
-        final sel = ctrl.selection;
-        if (sel.isValid && sel.start >= 0) {
-          final next = cur.replaceRange(sel.start, sel.end, token);
-          ctrl.value = TextEditingValue(
-            text: next,
-            selection: TextSelection.collapsed(offset: sel.start + token.length),
-          );
-        } else {
-          ctrl.text = "$cur$token";
-        }
-      },
-    );
   }
 
   @override
@@ -182,7 +190,6 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                 padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
                 child: Row(
                   children: [
-
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
@@ -204,148 +211,140 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                   children: [
                     // 1. 纪念日 / 重要日子开关与设置
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              "展示纪念日 / 重要日子",
-                              style: TextStyle(
-                                  fontSize: 14.5, fontWeight: FontWeight.w600),
+                    Material(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SwitchListTile.adaptive(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                "展示重要日子",
+                                style: TextStyle(
+                                    fontSize: 14.5, fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: const Text(
+                                "开启后可自动计算累计天数并加入轮播",
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              value: s.enableMilestone,
+                              onChanged: (v) async {
+                                await s.setEnableMilestone(v);
+                                if (v &&
+                                    s.milestoneDate == null &&
+                                    context.mounted) {
+                                  await _pickMilestoneDate();
+                                }
+                              },
                             ),
-                            subtitle: const Text(
-                              "开启后可自动计算累计天数并加入轮播",
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            value: s.enableMilestone,
-                            onChanged: (v) async {
-                              await s.setEnableMilestone(v);
-                              if (v &&
-                                  s.milestoneDate == null &&
-                                  context.mounted) {
-                                await _pickMilestoneDate();
-                              }
-                            },
-                          ),
-                          if (s.enableMilestone) ...[
-                            const Divider(height: 16),
-                            Row(
-                              children: [
-                                const Text("起始日期",
-                                    style: TextStyle(fontSize: 13.5)),
-                                const Spacer(),
-                                FilledButton.tonalIcon(
-                                  onPressed: _pickMilestoneDate,
-                                  icon: const Icon(
-                                      Icons.calendar_today_rounded,
-                                      size: 15),
-                                  label: Text(
-                                    s.milestoneDate == null
-                                        ? "点击选择日期"
-                                        : "${s.formattedMilestoneDate}（第 ${s.milestoneDays} 天）",
+                            if (s.enableMilestone) ...[
+                              const Divider(height: 16),
+                              Row(
+                                children: [
+                                  const Text("起始日期",
+                                      style: TextStyle(fontSize: 13.5)),
+                                  const Spacer(),
+                                  FilledButton.tonalIcon(
+                                    onPressed: _pickMilestoneDate,
+                                    icon: const Icon(
+                                        Icons.calendar_today_rounded,
+                                        size: 15),
+                                    label: Text(
+                                      s.milestoneDate == null
+                                          ? "点击选择日期"
+                                          : "${s.formattedMilestoneDate}（第 ${s.milestoneDays} 天）",
+                                    ),
                                   ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _titleCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: "日子名称",
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _titleCtrl,
-                              decoration: const InputDecoration(
-                                labelText: "日子名称（如：相伴纪念日 / 考研打卡）",
-                                isDense: true,
-                                border: OutlineInputBorder(),
+                                onChanged: (v) => s.setMilestoneInfo(title: v),
                               ),
-                              onChanged: (v) => s.setMilestoneInfo(title: v),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _badgeCtrl,
-                              decoration: const InputDecoration(
-                                labelText: "专属昵称（如：同行伙伴 / 考研搭子）",
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (v) => s.setMilestoneInfo(badge: v),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 14),
 
                     // 2. 用户自定义语录管理
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
+                    Material(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    "我的自定义语录",
+                                    style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => _showTipEditorDialog(),
+                                  icon: Icon(Icons.add_rounded,
+                                      size: 18, color: accent),
+                                  label: Text("新增一条",
+                                      style: TextStyle(color: accent)),
+                                ),
+                              ],
+                            ),
+                            if (s.customTips.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 8),
                                 child: Text(
-                                  "我的自定义语录",
+                                  "暂无自定义语录，点击右上角「新增一条」吧~",
                                   style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600),
+                                      fontSize: 12.5, color: Colors.grey),
                                 ),
-                              ),
-                              TextButton.icon(
-                                onPressed: () => _showTipEditorDialog(),
-                                icon: Icon(Icons.add_rounded,
-                                    size: 18, color: accent),
-                                label: Text("新增一条",
-                                    style: TextStyle(color: accent)),
-                              ),
-                            ],
-                          ),
-                          if (s.customTips.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child: Text(
-                                "暂无自定义语录，点击右上角「新增一条」吧~",
-                                style: TextStyle(
-                                    fontSize: 12.5, color: Colors.grey),
-                              ),
-                            )
-                          else
-                            ...List.generate(s.customTips.length, (i) {
-                              return ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                dense: true,
-                                title: Text(
-                                  s.customTips[i],
-                                  style: const TextStyle(fontSize: 13.5),
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.edit_outlined,
-                                          size: 18),
-                                      onPressed: () =>
-                                          _showTipEditorDialog(editIndex: i),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_outline,
-                                          size: 18, color: Colors.redAccent),
-                                      onPressed: () => s.removeCustomTip(i),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }),
-                        ],
+                              )
+                            else
+                              ...List.generate(s.customTips.length, (i) {
+                                return ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  dense: true,
+                                  title: Text(
+                                    AppSettings.resolveTipText(s.customTips[i]),
+                                    style: const TextStyle(fontSize: 13.5),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(Icons.edit_outlined,
+                                            size: 18),
+                                        onPressed: () =>
+                                            _showTipEditorDialog(editIndex: i),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.delete_outline,
+                                            size: 18, color: Colors.redAccent),
+                                        onPressed: () => s.removeCustomTip(i),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                          ],
+                        ),
                       ),
                     ),
                   ],

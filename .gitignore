@@ -45,10 +45,10 @@ app.*.map.json
 /android/app/release
 
 # Widget Preview related
-.widget_preview/
-
+.widget_preview
 .release.env
-
 android/key.properties
-
 android/app/*.jks
+.venv/
+# Widget Preview related
+.widget_preview/

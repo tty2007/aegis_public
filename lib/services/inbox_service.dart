@@ -6,7 +6,9 @@ enum InboxType {
   rename,   // 搭档修改昵称
   todo,     // 搭档完成待办
   schedule, // 搭档变更日程
-  nudge,    // 心跳轻敲 / 爱心信号
+  nudge,    // 普通轻敲提醒
+  love,     // 专属爱心雨彩蛋
+  tip,      // 搭档更新自定义贴士
   system,   // 空间绑定与系统通知
 }
 
@@ -16,6 +18,7 @@ class InboxMessage {
   final String title;
   final String body;
   final DateTime createdAt;
+  final bool? isSent; // true: 我发出的 | false: 我收到的 | null: 历史兼容
   bool isRead;
 
   InboxMessage({
@@ -24,6 +27,7 @@ class InboxMessage {
     required this.title,
     required this.body,
     required this.createdAt,
+    this.isSent,
     this.isRead = false,
   });
 
@@ -33,6 +37,7 @@ class InboxMessage {
     "title": title,
     "body": body,
     "createdAt": createdAt.toIso8601String(),
+    if (isSent != null) "isSent": isSent,
     "isRead": isRead,
   };
 
@@ -49,6 +54,7 @@ class InboxMessage {
       body: (json["body"] ?? "").toString(),
       createdAt: DateTime.tryParse((json["createdAt"] ?? "").toString()) ??
           DateTime.now(),
+      isSent: json["isSent"] is bool ? json["isSent"] as bool : null,
       isRead: json["isRead"] == true,
     );
   }
@@ -73,7 +79,8 @@ class InboxService extends ChangeNotifier {
       final list = jsonDecode(raw) as List<dynamic>;
       _messages
         ..clear()
-        ..addAll(list.map((e) => InboxMessage.fromJson(Map<String, dynamic>.from(e))));
+        ..addAll(list
+            .map((e) => InboxMessage.fromJson(Map<String, dynamic>.from(e))));
       notifyListeners();
     } catch (_) {}
   }
@@ -82,6 +89,7 @@ class InboxService extends ChangeNotifier {
     required InboxType type,
     required String title,
     required String body,
+    bool? isSent,
   }) async {
     final msg = InboxMessage(
       id: "${DateTime.now().microsecondsSinceEpoch}",
@@ -89,6 +97,7 @@ class InboxService extends ChangeNotifier {
       title: title,
       body: body,
       createdAt: DateTime.now(),
+      isSent: isSent,
       isRead: false,
     );
     _messages.insert(0, msg);

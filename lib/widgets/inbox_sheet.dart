@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/space_relation_theme.dart';
 import '../services/auth_space_service.dart';
 import '../services/inbox_service.dart';
 import 'golden_toast.dart';
@@ -18,6 +19,38 @@ Future<void> showInboxSheet(BuildContext context) async {
 class _InboxBottomSheet extends StatelessWidget {
   const _InboxBottomSheet();
 
+  /// 兼容旧缓存：识别历史消息中的爱心雨与新贴士
+  InboxType _resolveEffectiveType(InboxMessage item) {
+    if (item.type == InboxType.nudge) {
+      if (item.title.contains("新贴士")) {
+        return InboxType.tip;
+      }
+      if (item.title.contains("爱心") || item.body.contains("爱你❤️")) {
+        return InboxType.love;
+      }
+    }
+    return item.type;
+  }
+
+  /// 判断消息方向（优先使用显式 isSent，历史无标记消息则按标题特征推断）
+  bool? _resolveIsSent(InboxMessage item, InboxType effectiveType) {
+    if (item.isSent != null) return item.isSent;
+    if (effectiveType != InboxType.nudge && effectiveType != InboxType.love) {
+      return null;
+    }
+    if (item.title.startsWith("收到") ||
+        item.title.contains("了你") ||
+        item.title.contains("向你")) {
+      return false;
+    }
+    if (item.title.startsWith("已") ||
+        item.title.startsWith("向") ||
+        item.title.startsWith("发送")) {
+      return true;
+    }
+    return null;
+  }
+
   IconData _iconForType(InboxType t) {
     switch (t) {
       case InboxType.rename:
@@ -27,13 +60,17 @@ class _InboxBottomSheet extends StatelessWidget {
       case InboxType.schedule:
         return Icons.event_available_rounded;
       case InboxType.nudge:
+        return Icons.waving_hand_rounded;
+      case InboxType.love:
         return Icons.favorite_rounded;
+      case InboxType.tip:
+        return Icons.auto_awesome;
       case InboxType.system:
         return Icons.notifications_outlined;
     }
   }
 
-  Color _colorForType(InboxType t) {
+  Color _colorForType(InboxType t, bool isDark) {
     switch (t) {
       case InboxType.rename:
         return const Color(0xFF0284C7);
@@ -42,7 +79,13 @@ class _InboxBottomSheet extends StatelessWidget {
       case InboxType.schedule:
         return const Color(0xFF8B5CF6);
       case InboxType.nudge:
+        return SpaceRelationTheme.fromType(
+          AuthSpaceService.instance.relationType,
+        ).resolvePrimary(isDark);
+      case InboxType.love:
         return const Color(0xFFF43F5E);
+      case InboxType.tip:
+        return const Color(0xFF0EA5E9);
       case InboxType.system:
         return const Color(0xFFF59E0B);
     }
@@ -165,7 +208,7 @@ class _InboxBottomSheet extends StatelessWidget {
           const Divider(height: 1),
           Expanded(
             child: ListenableBuilder(
-              listenable: inbox,
+              listenable: Listenable.merge([inbox, AuthSpaceService.instance]),
               builder: (context, _) {
                 final list = inbox.messages;
                 if (list.isEmpty) {
@@ -193,26 +236,86 @@ class _InboxBottomSheet extends StatelessWidget {
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, idx) {
                     final item = list[idx];
-                    final color = _colorForType(item.type);
+                    final effectiveType = _resolveEffectiveType(item);
+                    final isSent = _resolveIsSent(item, effectiveType);
+                    final baseColor = _colorForType(effectiveType, isDark);
+
+                    // 「发出」使用更内敛的灰蓝色调；「收到」使用高亮主题色
+                    final isOutgoing = isSent == true;
+                    final displayColor = isOutgoing
+                        ? (isDark
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B))
+                        : baseColor;
+                    final cardBg = isOutgoing
+                        ? (isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : const Color(0xFFF8FAFC))
+                        : baseColor.withValues(alpha: isDark ? 0.13 : 0.08);
+                    final borderColor = isOutgoing
+                        ? Colors.grey.withValues(alpha: isDark ? 0.22 : 0.26)
+                        : baseColor.withValues(alpha: isDark ? 0.42 : 0.34);
 
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: isDark ? 0.10 : 0.06),
-                        borderRadius: BorderRadius.circular(12),
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(13),
                         border: Border.all(
-                          color: color.withValues(alpha: 0.22),
-                          width: 0.8,
+                          color: borderColor,
+                          width: isOutgoing ? 0.8 : 1.1,
                         ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          CircleAvatar(
-                            radius: 16,
-                            backgroundColor: color.withValues(alpha: 0.16),
-                            child: Icon(_iconForType(item.type),
-                                size: 17, color: color),
+                          // 左侧图标 + 右下角发出/收到方向角标
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              CircleAvatar(
+                                radius: 16,
+                                backgroundColor:
+                                displayColor.withValues(alpha: 0.15),
+                                child: Icon(
+                                  _iconForType(effectiveType),
+                                  size: 16.5,
+                                  color: displayColor,
+                                ),
+                              ),
+                              if (isSent != null)
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 14,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      color: isOutgoing
+                                          ? (isDark
+                                          ? const Color(0xFF334155)
+                                          : const Color(0xFFE2E8F0))
+                                          : baseColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: bgColor,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      isOutgoing
+                                          ? Icons.north_east_rounded
+                                          : Icons.south_west_rounded,
+                                      size: 8.5,
+                                      color: isOutgoing
+                                          ? (isDark
+                                          ? Colors.white70
+                                          : const Color(0xFF475569))
+                                          : Colors.white,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -221,15 +324,47 @@ class _InboxBottomSheet extends StatelessWidget {
                               children: [
                                 Row(
                                   children: [
+                                    if (isSent != null) ...[
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5.5, vertical: 1.5),
+                                        margin:
+                                        const EdgeInsets.only(right: 6),
+                                        decoration: BoxDecoration(
+                                          color: isOutgoing
+                                              ? Colors.grey
+                                              .withValues(alpha: 0.14)
+                                              : baseColor
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                          BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          isOutgoing ? "发出" : "收到",
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: isOutgoing
+                                                ? (isDark
+                                                ? Colors.white60
+                                                : const Color(0xFF475569))
+                                                : baseColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     Expanded(
                                       child: Text(
                                         item.title,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
+                                        style: TextStyle(
+                                          fontWeight: isOutgoing
+                                              ? FontWeight.w500
+                                              : FontWeight.w600,
                                           fontSize: 13.5,
                                         ),
                                       ),
                                     ),
+                                    const SizedBox(width: 6),
                                     Text(
                                       _formatTime(item.createdAt),
                                       style: TextStyle(
@@ -250,7 +385,7 @@ class _InboxBottomSheet extends StatelessWidget {
                                         : Colors.black87,
                                   ),
                                 ),
-                                if (item.type == InboxType.rename &&
+                                if (effectiveType == InboxType.rename &&
                                     AuthSpaceService.instance.hasPartner) ...[
                                   const SizedBox(height: 6),
                                   Align(

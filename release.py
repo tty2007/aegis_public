@@ -30,24 +30,40 @@ def run_cmd(cmd: list[str]):
     subprocess.run(cmd, cwd=ROOT, check=True, shell=(os.name == "nt"))
 
 
-def sync_version(new_version: str | None) -> str:
+def get_current_version() -> tuple[str, int]:
     pub_text = PUBSPEC_FILE.read_text(encoding="utf-8")
-    if new_version:
-        if "+" not in new_version:
-            sys.exit("❌ 版本号必须包含构建号，例如: 1.0.0-beta.2+2")
-        pub_text = re.sub(
-            r"^version:\s*.*$",
-            f"version: {new_version}",
-            pub_text,
-            count=1,
-            flags=re.MULTILINE,
-        )
-        PUBSPEC_FILE.write_text(pub_text, encoding="utf-8")
-    else:
-        m = re.search(r"^version:\s*([^\s#]+)", pub_text, flags=re.MULTILINE)
-        if not m:
-            sys.exit("❌ 无法从 pubspec.yaml 读取 version")
-        new_version = m.group(1).strip()
+    m = re.search(r"^version:\s*([^\s#]+)", pub_text, flags=re.MULTILINE)
+    if not m:
+        sys.exit("❌ 无法从 pubspec.yaml 读取 version")
+    full = m.group(1).strip()
+    if "+" in full:
+        base, build_str = full.split("+", 1)
+        try:
+            return base.strip(), int(build_str.strip())
+        except ValueError:
+            return base.strip(), 0
+    return full, 0
+
+
+def build_next_version(raw_ver: str, cur_base: str, next_build: int) -> str:
+    clean = raw_ver.strip().lstrip("vV")
+    if not clean:
+        return f"{cur_base}+{next_build}"
+    if "+" in clean:
+        return clean
+    return f"{clean}+{next_build}"
+
+
+def sync_version(new_version: str) -> str:
+    pub_text = PUBSPEC_FILE.read_text(encoding="utf-8")
+    pub_text = re.sub(
+        r"^version:\s*.*$",
+        f"version: {new_version}",
+        pub_text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    PUBSPEC_FILE.write_text(pub_text, encoding="utf-8")
 
     display_ver = new_version.split("+")[0]
     if CONSTANTS_FILE.exists():
@@ -59,7 +75,7 @@ def sync_version(new_version: str | None) -> str:
         )
         CONSTANTS_FILE.write_text(const_text, encoding="utf-8")
 
-    print(f"✅ 当前发版版本: {new_version} (界面显示: v{display_ver})")
+    print(f"✅ 已同步版本号: {new_version} (界面显示: v{display_ver})")
     return new_version
 
 
@@ -75,7 +91,6 @@ def build_apk(env: dict):
 
 
 def push_git(tag: str):
-    # 若本地同时配置了 origin (GitHub) 和 gitee 远程库，一并推送代码
     remotes = subprocess.check_output(
         ["git", "remote"], cwd=ROOT, text=True
     ).splitlines()
@@ -197,16 +212,48 @@ def publish_gitee_and_clean_old(
 
 def main():
     env = load_env()
-    # 用法: python release.py [新版本号] [更新说明]
-    arg_ver = sys.argv[1] if len(sys.argv) > 1 else None
-    notes = sys.argv[2] if len(sys.argv) > 2 else "修复已知问题并优化同步体验"
+    cur_base, cur_build = get_current_version()
+    next_build = cur_build + 1
+    print(f"📌 当前版本: {cur_base}+{cur_build}（本次构建号将自动递增为 +{next_build}）")
 
-    full_ver = sync_version(arg_ver)
-    display_ver = full_ver.split("+")[0]
+    # 1. 输入新主版本号（无需手填 +构建号；直接回车则沿用当前主版本号并递增构建号）
+    if len(sys.argv) > 1 and sys.argv[1].strip():
+        raw_ver = sys.argv[1].strip()
+    else:
+        raw_ver = input(
+            f"📝 请输入新版本号（如 1.4.2，直接回车默认 {cur_base}，输入 q 退出）: "
+        ).strip()
+        if raw_ver.lower() == "q":
+            sys.exit("已取消发版。")
+
+    target_ver = build_next_version(raw_ver, cur_base, next_build)
+
+    # 2. 输入更新日志
+    default_notes = "优化了一些内容"
+    if len(sys.argv) > 2 and sys.argv[2].strip():
+        notes = sys.argv[2].strip()
+    else:
+        raw_notes = input(
+            f"🗒 请输入更新说明（直接回车使用默认）:\n   [{default_notes}]\n> "
+        ).strip()
+        notes = raw_notes if raw_notes else default_notes
+
+    display_ver = target_ver.split("+")[0]
     tag = f"v{display_ver}"
     apk_name = f"Aegis-{tag}.apk"
     is_prerelease = any(k in display_ver.lower() for k in ("alpha", "beta", "gamma", "rc"))
 
+    print("\n----------------------------------------")
+    print(f"目标版本 : {target_ver} ({tag})")
+    print(f"安装包名 : {apk_name}")
+    print(f"预发布版 : {'是' if is_prerelease else '否'}")
+    print(f"更新说明 : {notes}")
+    print("----------------------------------------")
+    confirm = input("确认写入版本号并开始打包发布吗？[Y/n]: ").strip().lower()
+    if confirm not in ("", "y", "yes"):
+        sys.exit("已取消发版。")
+
+    sync_version(target_ver)
     build_apk(env)
     push_git(tag)
     publish_github(env, tag, notes, is_prerelease, apk_name)

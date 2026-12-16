@@ -34,6 +34,10 @@ class SchedulePage extends StatefulWidget {
 }
 
 class _SchedulePageState extends State<SchedulePage> {
+  static const Color _themeBlue = Color(0xFF0284C7);
+  static const Color _myScheduleColor = Color(0xFFF59E0B); // 我的日程：琥珀橙
+  static const Color _partnerScheduleColor = Color(0xFF8B5CF6); // 搭档日程：罗兰紫
+
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime _selectedDay =
   DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
@@ -631,7 +635,7 @@ class _SchedulePageState extends State<SchedulePage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(Icons.visibility_outlined,
-                      size: 17, color: Color(0xFF0284C7)),
+                      size: 17, color: _themeBlue),
                   const SizedBox(width: 6),
                   const Text(
                     "日程视角：",
@@ -644,11 +648,10 @@ class _SchedulePageState extends State<SchedulePage> {
                       height: 34,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                        color: _themeBlue.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color:
-                          const Color(0xFF0284C7).withValues(alpha: 0.48),
+                          color: _themeBlue.withValues(alpha: 0.48),
                           width: 1,
                         ),
                       ),
@@ -658,11 +661,11 @@ class _SchedulePageState extends State<SchedulePage> {
                           isDense: true,
                           borderRadius: BorderRadius.circular(10),
                           icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                              size: 18, color: Color(0xFF0284C7)),
+                              size: 18, color: _themeBlue),
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0284C7),
+                            color: _themeBlue,
                           ),
                           items: [
                             for (final (key, label) in scopeOptions)
@@ -762,6 +765,44 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
+  Widget _buildRoleLegendItem(
+      Color color,
+      String label, {
+        Color? secondaryColor,
+      }) {
+    final isMerged = secondaryColor != null;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: isMerged ? 8.0 : 7.0,
+          height: isMerged ? 8.0 : 7.0,
+          decoration: BoxDecoration(
+            color: isMerged ? null : color,
+            gradient: isMerged
+                ? LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              stops: const [0.5, 0.5],
+              colors: [color, secondaryColor],
+            )
+                : null,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: Colors.grey.shade600,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCalendarCard() {
     final firstDay = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
     final isSundayStart = widget.settings.weekStartDay == 7;
@@ -771,6 +812,7 @@ class _SchedulePageState extends State<SchedulePage> {
     final todayStr = _fmtDate(DateTime.now());
     final selStr = _fmtDate(_selectedDay);
     final scope = _effectiveScope;
+    final hasPartner = AuthSpaceService.instance.hasPartner;
 
     int? selCol;
     int? selRow;
@@ -804,9 +846,9 @@ class _SchedulePageState extends State<SchedulePage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.bold,
-                          ),
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -872,7 +914,7 @@ class _SchedulePageState extends State<SchedulePage> {
                           fontWeight: FontWeight.w600,
                           color: (weekHeaders[i] == "六" ||
                               weekHeaders[i] == "日")
-                              ? const Color(0xFF0284C7).withValues(alpha: 0.85)
+                              ? _themeBlue.withValues(alpha: 0.85)
                               : Colors.grey.shade600,
                         ),
                       ),
@@ -922,21 +964,19 @@ class _SchedulePageState extends State<SchedulePage> {
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                   colors: [
-                                    const Color(0xFF0284C7)
-                                        .withValues(alpha: 0.24),
+                                    _themeBlue.withValues(alpha: 0.24),
                                     const Color(0xFF38BDF8)
                                         .withValues(alpha: 0.14),
                                   ],
                                 ),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: const Color(0xFF0284C7),
+                                  color: _themeBlue,
                                   width: 1.5,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFF0284C7)
-                                        .withValues(alpha: 0.16),
+                                    color: _themeBlue.withValues(alpha: 0.16),
                                     blurRadius: 8,
                                     offset: const Offset(0, 2),
                                   ),
@@ -960,7 +1000,14 @@ class _SchedulePageState extends State<SchedulePage> {
                           final inMonth = d.month == _focusedMonth.month;
                           final isSel = dStr == selStr;
                           final isToday = dStr == todayStr;
-                          final hasEv = _eventsForDay(d).isNotEmpty;
+
+                          final dayEvents = _eventsForDay(d);
+                          final hasMine = dayEvents
+                              .any((e) => e["_is_partner"] != true);
+                          final hasPartnerEv = dayEvents
+                              .any((e) => e["_is_partner"] == true);
+                          final hasAny = hasMine || hasPartnerEv;
+                          final isBoth = hasMine && hasPartnerEv;
 
                           return SpringPressWrapper(
                             pressedScale: 0.88,
@@ -971,14 +1018,13 @@ class _SchedulePageState extends State<SchedulePage> {
                               margin: const EdgeInsets.all(2),
                               decoration: BoxDecoration(
                                 color: (!isSel && isToday)
-                                    ? const Color(0xFF0284C7)
-                                    .withValues(alpha: 0.08)
+                                    ? _themeBlue.withValues(alpha: 0.08)
                                     : Colors.transparent,
                                 borderRadius: BorderRadius.circular(10),
                                 border: (!isSel && isToday)
                                     ? Border.all(
-                                  color: const Color(0xFF0284C7)
-                                      .withValues(alpha: 0.42),
+                                  color:
+                                  _themeBlue.withValues(alpha: 0.42),
                                   width: 1,
                                 )
                                     : null,
@@ -997,26 +1043,49 @@ class _SchedulePageState extends State<SchedulePage> {
                                             ? FontWeight.bold
                                             : FontWeight.normal,
                                         color: isSel
-                                            ? const Color(0xFF0284C7)
+                                            ? _themeBlue
                                             : (inMonth
                                             ? (isToday
-                                            ? const Color(0xFF0284C7)
+                                            ? _themeBlue
                                             : null)
                                             : Colors.grey),
                                       ),
                                     ),
                                   ),
-                                  AnimatedScale(
-                                    scale: hasEv ? 1.0 : 0.0,
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutBack,
-                                    child: Container(
-                                      width: 5,
-                                      height: 5,
-                                      margin: const EdgeInsets.only(top: 2),
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFF59E0B),
-                                        shape: BoxShape.circle,
+                                  const SizedBox(height: 2.5),
+                                  SizedBox(
+                                    height: 7.0,
+                                    child: Center(
+                                      child: AnimatedScale(
+                                        scale: hasAny ? 1.0 : 0.0,
+                                        duration:
+                                        const Duration(milliseconds: 220),
+                                        curve: Curves.easeOutBack,
+                                        child: AnimatedContainer(
+                                          duration:
+                                          const Duration(milliseconds: 240),
+                                          width: isBoth ? 6.8 : 5.6,
+                                          height: isBoth ? 6.8 : 5.6,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: isBoth
+                                                ? null
+                                                : (hasMine
+                                                ? _myScheduleColor
+                                                : _partnerScheduleColor),
+                                            gradient: isBoth
+                                                ? const LinearGradient(
+                                              begin: Alignment.centerLeft,
+                                              end: Alignment.centerRight,
+                                              stops: [0.5, 0.5],
+                                              colors: [
+                                                _myScheduleColor,
+                                                _partnerScheduleColor,
+                                              ],
+                                            )
+                                                : null,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1032,6 +1101,23 @@ class _SchedulePageState extends State<SchedulePage> {
               },
             ),
           ),
+          if (hasPartner) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                _buildRoleLegendItem(_myScheduleColor, "$_myName的日程"),
+                const SizedBox(width: 12),
+                _buildRoleLegendItem(_partnerScheduleColor, "$_partnerName的日程"),
+                const SizedBox(width: 12),
+                _buildRoleLegendItem(
+                  _myScheduleColor,
+                  "双方均有",
+                  secondaryColor: _partnerScheduleColor,
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1048,10 +1134,10 @@ class _SchedulePageState extends State<SchedulePage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
         decoration: BoxDecoration(
-          color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+          color: _themeBlue.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: const Color(0xFF0284C7).withValues(alpha: 0.35),
+            color: _themeBlue.withValues(alpha: 0.35),
             width: 1,
           ),
         ),
@@ -1074,7 +1160,7 @@ class _SchedulePageState extends State<SchedulePage> {
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0284C7),
+                      color: _themeBlue,
                     ),
                   ),
                 ],
@@ -1082,7 +1168,7 @@ class _SchedulePageState extends State<SchedulePage> {
             ),
             const SizedBox(width: 4),
             const Icon(Icons.edit_calendar_outlined,
-                size: 15, color: Color(0xFF0284C7)),
+                size: 15, color: _themeBlue),
           ],
         ),
       ),
@@ -1109,7 +1195,7 @@ class _SchedulePageState extends State<SchedulePage> {
             child: Icon(
               Icons.remove_circle_outline,
               size: 18,
-              color: value > min ? const Color(0xFF0284C7) : Colors.grey,
+              color: value > min ? _themeBlue : Colors.grey,
             ),
           ),
         ),
@@ -1136,28 +1222,27 @@ class _SchedulePageState extends State<SchedulePage> {
             style: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF0284C7),
+              color: _themeBlue,
             ),
             decoration: InputDecoration(
               isDense: true,
               contentPadding:
               const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               filled: true,
-              fillColor: const Color(0xFF0284C7).withValues(alpha: 0.10),
+              fillColor: _themeBlue.withValues(alpha: 0.10),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(
-                    color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
+                borderSide:
+                BorderSide(color: _themeBlue.withValues(alpha: 0.35)),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(
-                    color: const Color(0xFF0284C7).withValues(alpha: 0.35)),
+                borderSide:
+                BorderSide(color: _themeBlue.withValues(alpha: 0.35)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(6),
-                borderSide:
-                const BorderSide(color: Color(0xFF0284C7), width: 1.3),
+                borderSide: const BorderSide(color: _themeBlue, width: 1.3),
               ),
             ),
           ),
@@ -1170,7 +1255,7 @@ class _SchedulePageState extends State<SchedulePage> {
             child: Icon(
               Icons.add_circle_outline,
               size: 18,
-              color: value < max ? const Color(0xFF0284C7) : Colors.grey,
+              color: value < max ? _themeBlue : Colors.grey,
             ),
           ),
         ),
@@ -1195,8 +1280,7 @@ class _SchedulePageState extends State<SchedulePage> {
       children: [
         Row(
           children: [
-            const Icon(Icons.repeat_rounded,
-                size: 16, color: Color(0xFF0284C7)),
+            const Icon(Icons.repeat_rounded, size: 16, color: _themeBlue),
             const SizedBox(width: 6),
             const Text(
               "重复周期：",
@@ -1208,13 +1292,13 @@ class _SchedulePageState extends State<SchedulePage> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 color: isActive
-                    ? const Color(0xFF0284C7).withValues(alpha: 0.14)
-                    : const Color(0xFF0284C7).withValues(alpha: 0.06),
+                    ? _themeBlue.withValues(alpha: 0.14)
+                    : _themeBlue.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
                   color: isActive
-                      ? const Color(0xFF0284C7).withValues(alpha: 0.55)
-                      : const Color(0xFF0284C7).withValues(alpha: 0.25),
+                      ? _themeBlue.withValues(alpha: 0.55)
+                      : _themeBlue.withValues(alpha: 0.25),
                   width: 1,
                 ),
               ),
@@ -1224,11 +1308,11 @@ class _SchedulePageState extends State<SchedulePage> {
                   isDense: true,
                   borderRadius: BorderRadius.circular(10),
                   icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                      size: 18, color: Color(0xFF0284C7)),
+                      size: 18, color: _themeBlue),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
-                    color: const Color(0xFF0284C7),
+                    color: _themeBlue,
                   ),
                   items: [
                     for (final (key, label) in options)
@@ -1258,11 +1342,10 @@ class _SchedulePageState extends State<SchedulePage> {
                 padding: const EdgeInsets.symmetric(
                     horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+                  color: _themeBlue.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color:
-                    const Color(0xFF0284C7).withValues(alpha: 0.30),
+                    color: _themeBlue.withValues(alpha: 0.30),
                     width: 1,
                   ),
                 ),
@@ -1292,12 +1375,10 @@ class _SchedulePageState extends State<SchedulePage> {
                         padding:
                         const EdgeInsets.symmetric(horizontal: 7),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7)
-                              .withValues(alpha: 0.12),
+                          color: _themeBlue.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: const Color(0xFF0284C7)
-                                .withValues(alpha: 0.45),
+                            color: _themeBlue.withValues(alpha: 0.45),
                             width: 1,
                           ),
                         ),
@@ -1309,12 +1390,12 @@ class _SchedulePageState extends State<SchedulePage> {
                             icon: const Icon(
                               Icons.keyboard_arrow_down_rounded,
                               size: 16,
-                              color: Color(0xFF0284C7),
+                              color: _themeBlue,
                             ),
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0284C7),
+                              color: _themeBlue,
                             ),
                             items: const [
                               DropdownMenuItem(
@@ -1357,11 +1438,10 @@ class _SchedulePageState extends State<SchedulePage> {
                 padding: const EdgeInsets.symmetric(
                     horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+                  color: _themeBlue.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color:
-                    const Color(0xFF0284C7).withValues(alpha: 0.30),
+                    color: _themeBlue.withValues(alpha: 0.30),
                     width: 1,
                   ),
                 ),
@@ -1380,12 +1460,10 @@ class _SchedulePageState extends State<SchedulePage> {
                         padding:
                         const EdgeInsets.symmetric(horizontal: 7),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7)
-                              .withValues(alpha: 0.12),
+                          color: _themeBlue.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: const Color(0xFF0284C7)
-                                .withValues(alpha: 0.45),
+                            color: _themeBlue.withValues(alpha: 0.45),
                             width: 1,
                           ),
                         ),
@@ -1397,12 +1475,12 @@ class _SchedulePageState extends State<SchedulePage> {
                             icon: const Icon(
                               Icons.keyboard_arrow_down_rounded,
                               size: 16,
-                              color: Color(0xFF0284C7),
+                              color: _themeBlue,
                             ),
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0284C7),
+                              color: _themeBlue,
                             ),
                             items: const [
                               DropdownMenuItem(
@@ -1493,9 +1571,9 @@ class _SchedulePageState extends State<SchedulePage> {
               child: Text(
                 _formatSelectedDayHeader(dayEvents.length),
                 style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    ),
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
@@ -1515,8 +1593,7 @@ class _SchedulePageState extends State<SchedulePage> {
               SpringPressWrapper(
                 pressedScale: 0.90,
                 child: IconButton(
-                  icon:
-                  const Icon(Icons.add_circle, color: Color(0xFF0284C7)),
+                  icon: const Icon(Icons.add_circle, color: _themeBlue),
                   onPressed: _addSchedule,
                 ),
               ),
@@ -1526,7 +1603,7 @@ class _SchedulePageState extends State<SchedulePage> {
           Row(
             children: [
               const Icon(Icons.access_time_rounded,
-                  size: 16, color: Color(0xFF0284C7)),
+                  size: 16, color: _themeBlue),
               const SizedBox(width: 6),
               const Text(
                 "日程时限：",
@@ -1636,37 +1713,105 @@ class _SchedulePageState extends State<SchedulePage> {
                 key: ValueKey<String>("events-$dayKey-$scope"),
                 children: [
                   for (int i = 0; i < dayEvents.length; i++)
-                    StaggeredEntrance(
-                      key: ValueKey<Object>("ev-${dayEvents[i]["id"]}"),
-                      index: i,
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(dayEvents[i]["title"] ?? ""),
-                        subtitle: Text(
-                          [
-                            dayEvents[i]["time_range"] ?? "全天",
-                            if ((dayEvents[i]["_repeat_label"] ?? "")
-                                .toString()
-                                .isNotEmpty)
-                              dayEvents[i]["_repeat_label"],
-                            if ((dayEvents[i]["_remind_label"] ?? "")
-                                .toString()
-                                .isNotEmpty)
-                              dayEvents[i]["_remind_label"],
-                            if (dayEvents[i]["_is_partner"] == true)
-                              "$_partnerName的日程",
-                          ].join(" · "),
-                        ),
-                        trailing: dayEvents[i]["_is_partner"] == true
-                            ? null
-                            : IconButton(
-                          icon: const Icon(Icons.delete_outline,
-                              size: 18, color: Colors.redAccent),
-                          onPressed: () =>
-                              _deleteSchedule(dayEvents[i]),
-                        ),
-                      ),
+                    Builder(
+                      builder: (context) {
+                        final ev = dayEvents[i];
+                        final isPartner = ev["_is_partner"] == true;
+                        final roleColor = isPartner
+                            ? _partnerScheduleColor
+                            : _myScheduleColor;
+
+                        return StaggeredEntrance(
+                          key: ValueKey<Object>("ev-${ev["id"]}"),
+                          index: i,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 3.5,
+                                  height: 30,
+                                  margin:
+                                  const EdgeInsets.only(right: 10),
+                                  decoration: BoxDecoration(
+                                    color: roleColor,
+                                    borderRadius:
+                                    BorderRadius.circular(999),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            ev["title"] ?? "",
+                                            maxLines: 1,
+                                            overflow:
+                                            TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (isPartner &&
+                                            AuthSpaceService
+                                                .instance.hasPartner) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets
+                                                .symmetric(
+                                                horizontal: 6,
+                                                vertical: 1.5),
+                                            decoration: BoxDecoration(
+                                              color: roleColor
+                                                  .withValues(alpha: 0.14),
+                                              borderRadius:
+                                              BorderRadius.circular(
+                                                  5),
+                                            ),
+                                            child: Text(
+                                              _partnerName,
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight:
+                                                FontWeight.w700,
+                                                color: roleColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    subtitle: Text(
+                                      [
+                                        ev["time_range"] ?? "全天",
+                                        if ((ev["_repeat_label"] ?? "")
+                                            .toString()
+                                            .isNotEmpty)
+                                          ev["_repeat_label"],
+                                        if ((ev["_remind_label"] ?? "")
+                                            .toString()
+                                            .isNotEmpty)
+                                          ev["_remind_label"],
+                                      ].join(" · "),
+                                    ),
+                                    trailing: isPartner
+                                        ? null
+                                        : IconButton(
+                                      icon: const Icon(
+                                          Icons.delete_outline,
+                                          size: 18,
+                                          color: Colors.redAccent),
+                                      onPressed: () =>
+                                          _deleteSchedule(ev),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                 ],
               ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -17,11 +18,17 @@ class AuthSpaceService extends ChangeNotifier {
   String? nickname;
   String? spaceId;
   String? inviteCode;
+  String relationType = "study";
 
   String? partnerId;
   String? rawPartnerNickname;
   String? partnerRemark;
   String? lastIgnoredClipCode;
+
+  Dio? _cachedAuthDio;
+  Dio? _cachedRestDio;
+  int _relationUpdateSeq = 0;
+  DateTime? _lastRelationMutatedAt;
 
   /// 仅限专属双人账号开启隐藏爱心雨彩蛋
   bool get isLoveEasterEggAllowed {
@@ -47,25 +54,54 @@ class AuthSpaceService extends ChangeNotifier {
   bool get hasPartner =>
       rawPartnerNickname != null && rawPartnerNickname!.isNotEmpty;
 
-  Dio _authDio() => Dio(BaseOptions(
-    baseUrl: "${AppConstants.supabaseUrl}/auth/v1",
-    connectTimeout: const Duration(seconds: 8),
-    headers: {
-      "apikey": AppConstants.supabaseAnonKey,
-      "Content-Type": "application/json",
-    },
-  ));
+  Dio _authDio() {
+    _cachedAuthDio ??= Dio(BaseOptions(
+      baseUrl: "${AppConstants.supabaseUrl}/auth/v1",
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 8),
+      headers: {
+        "apikey": AppConstants.supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+    ));
+    return _cachedAuthDio!;
+  }
 
-  Dio _restDio() => Dio(BaseOptions(
-    baseUrl: "${AppConstants.supabaseUrl}/rest/v1",
-    connectTimeout: const Duration(seconds: 8),
-    headers: {
-      "apikey": AppConstants.supabaseAnonKey,
-      if (accessToken != null) "Authorization": "Bearer $accessToken",
-      "Content-Type": "application/json",
-      "Prefer": "return=representation",
-    },
-  ));
+  /// 全局复用单例 Dio 与底层连接池，动态注入最新 Token，避免重复 TCP/TLS 握手
+  Dio _restDio({String? prefer}) {
+    _cachedRestDio ??= Dio(BaseOptions(
+      baseUrl: "${AppConstants.supabaseUrl}/rest/v1",
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 8),
+      headers: {
+        "apikey": AppConstants.supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+    ))
+      ..interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers["apikey"] = AppConstants.supabaseAnonKey;
+          if (accessToken != null && accessToken!.isNotEmpty) {
+            options.headers["Authorization"] = "Bearer $accessToken";
+          } else {
+            options.headers.remove("Authorization");
+          }
+          handler.next(options);
+        },
+      ));
+
+    if (prefer != null && prefer.isNotEmpty) {
+      return Dio(_cachedRestDio!.options.copyWith(
+        headers: {
+          ..._cachedRestDio!.options.headers,
+          "Prefer": prefer,
+        },
+      ))
+        ..httpClientAdapter = _cachedRestDio!.httpClientAdapter
+        ..interceptors.addAll(_cachedRestDio!.interceptors);
+    }
+    return _cachedRestDio!;
+  }
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -76,6 +112,7 @@ class AuthSpaceService extends ChangeNotifier {
     nickname = _prefs.getString("auth_nickname");
     spaceId = _prefs.getString("auth_space_id");
     inviteCode = _prefs.getString("auth_invite_code");
+    relationType = _prefs.getString("auth_space_relation") ?? "study";
     partnerId = _prefs.getString("auth_partner_id");
     rawPartnerNickname = _prefs.getString("auth_partner_nickname");
     partnerRemark = _prefs.getString("auth_partner_remark");
@@ -194,10 +231,10 @@ class AuthSpaceService extends ChangeNotifier {
 
   /// 首次注册时自动创建个人档案与独立空间
   Future<void> _ensureProfileAndPersonalSpace(String displayName) async {
-    final dio = _restDio();
     final code = _generate6DigitCode();
 
-    final spaceResp = await dio.post("/spaces", data: {
+    final spaceResp =
+    await _restDio(prefer: "return=representation").post("/spaces", data: {
       "invite_code": code,
       "created_by": userId,
     });
@@ -207,7 +244,7 @@ class AuthSpaceService extends ChangeNotifier {
     final finalName =
     displayName.trim().isNotEmpty ? displayName.trim() : "Aegis成员";
 
-    await dio.post("/profiles", data: {
+    await _restDio(prefer: "return=minimal").post("/profiles", data: {
       "id": userId,
       "nickname": finalName,
       "space_id": newSpaceId,
@@ -216,6 +253,7 @@ class AuthSpaceService extends ChangeNotifier {
     nickname = finalName;
     spaceId = newSpaceId;
     inviteCode = code;
+    relationType = "study";
     partnerId = null;
     rawPartnerNickname = null;
     partnerRemark = null;
@@ -223,7 +261,21 @@ class AuthSpaceService extends ChangeNotifier {
     await _persistSpaceCache();
   }
 
-  /// 拉取当前用户的档案、空间邀请码以及同空间搭档昵称（支持 401 自动续期）
+  /// 将当前用户名下所有待办与日程（含因切换空间滞留在旧空间的条目）归集到指定空间
+  Future<void> _migrateMyItemsToSpace(String targetSpaceId) async {
+    if (userId == null || userId!.isEmpty || targetSpaceId.isEmpty) return;
+    await _restDio(prefer: "return=minimal").patch(
+      "/items",
+      queryParameters: {
+        "owner_id": "eq.$userId",
+        "space_id": "neq.$targetSpaceId",
+        "source": "neq.nudge",
+      },
+      data: {"space_id": targetSpaceId},
+    );
+  }
+
+  /// 拉取当前用户的档案、空间邀请码、空间关系以及同空间搭档昵称（并发查询 + 后台静默归集）
   Future<void> syncProfileAndSpace() async {
     if (!isLoggedIn) return;
 
@@ -231,7 +283,7 @@ class AuthSpaceService extends ChangeNotifier {
       final dio = _restDio();
       final profResp = await dio.get(
         "/profiles",
-        queryParameters: {"id": "eq.$userId", "select": "*"},
+        queryParameters: {"id": "eq.$userId", "select": "id,nickname,space_id"},
       );
       final profList = profResp.data as List;
       if (profList.isEmpty) {
@@ -245,22 +297,42 @@ class AuthSpaceService extends ChangeNotifier {
       spaceId = me["space_id"]?.toString();
 
       if (spaceId != null && spaceId!.isNotEmpty) {
-        final spResp = await dio.get(
-          "/spaces",
-          queryParameters: {"id": "eq.$spaceId", "select": "id,invite_code"},
-        );
-        final spList = spResp.data as List;
+        // 后台静默归集遗留待办与日程，不阻塞登录与首屏跳转
+        unawaited(_migrateMyItemsToSpace(spaceId!).catchError((_) {}));
+
+        // 并发查询空间邀请码、关系类型与同空间成员
+        final results = await Future.wait([
+          dio.get(
+            "/spaces",
+            queryParameters: {
+              "id": "eq.$spaceId",
+              "select": "id,invite_code,relation_type",
+            },
+          ),
+          dio.get(
+            "/profiles",
+            queryParameters: {
+              "space_id": "eq.$spaceId",
+              "select": "id,nickname",
+            },
+          ),
+        ]);
+
+        final spList = results[0].data as List;
         if (spList.isNotEmpty) {
-          inviteCode = spList.first["invite_code"]?.toString();
+          final spRow = spList.first as Map;
+          inviteCode = spRow["invite_code"]?.toString();
+          final isRecentlyMutated = _lastRelationMutatedAt != null &&
+              DateTime.now().difference(_lastRelationMutatedAt!).inSeconds < 4;
+          if (!isRecentlyMutated) {
+            final rel = (spRow["relation_type"] ?? "study").toString().trim();
+            relationType = rel.isNotEmpty ? rel : "study";
+          }
         }
 
-        final membersResp = await dio.get(
-          "/profiles",
-          queryParameters: {"space_id": "eq.$spaceId", "select": "id,nickname"},
-        );
         String? foundPartnerId;
         String? foundPartnerName;
-        for (final m in (membersResp.data as List)) {
+        for (final m in (results[1].data as List)) {
           if (m["id"].toString() != userId) {
             foundPartnerId = m["id"].toString();
             final pName = (m["nickname"] ?? "").toString().trim();
@@ -269,7 +341,6 @@ class AuthSpaceService extends ChangeNotifier {
           }
         }
 
-        // 若绑定对象发生变更或已解除绑定，自动清理旧对象的本地备注
         if (foundPartnerId != partnerId) {
           partnerRemark = null;
           await _prefs.remove("auth_partner_remark");
@@ -291,82 +362,222 @@ class AuthSpaceService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 输入 6 位邀请码加入对方空间（同时迁移本人待办与日程）
+  /// 切换当前二人空间的关系类型（抗连点竞态 + 轮询保护）
+  Future<void> updateSpaceRelationType(String newType) async {
+    if (!isLoggedIn || spaceId == null || spaceId!.isEmpty) return;
+    if (relationType == newType) return;
+
+    final prev = relationType;
+    final seq = ++_relationUpdateSeq;
+    _lastRelationMutatedAt = DateTime.now();
+
+    relationType = newType;
+    notifyListeners();
+    unawaited(_prefs.setString("auth_space_relation", newType));
+
+    Future<void> doPatch() async {
+      await _restDio(prefer: "return=minimal").patch(
+        "/spaces",
+        queryParameters: {"id": "eq.$spaceId"},
+        data: {"relation_type": newType},
+      );
+    }
+
+    try {
+      await doPatch();
+      if (seq == _relationUpdateSeq) {
+        _lastRelationMutatedAt = DateTime.now();
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        if (seq != _relationUpdateSeq) return;
+        try {
+          await doPatch();
+          if (seq == _relationUpdateSeq) {
+            _lastRelationMutatedAt = DateTime.now();
+          }
+          return;
+        } on DioException catch (retryErr) {
+          if (seq == _relationUpdateSeq) {
+            relationType = prev;
+            await _prefs.setString("auth_space_relation", prev);
+            notifyListeners();
+            throw _parseSpaceOpError(retryErr);
+          }
+          return;
+        }
+      }
+      // 仅当仍是最后一次点击时才回滚，避免连点时旧请求覆盖新选项
+      if (seq == _relationUpdateSeq) {
+        relationType = prev;
+        await _prefs.setString("auth_space_relation", prev);
+        notifyListeners();
+        throw _parseSpaceOpError(e);
+      }
+    }
+  }
+
+  /// 输入 6 位邀请码加入对方空间（精简为 4 步必要请求，同时同步目标空间关系类型）
   Future<void> joinSpaceByCode(String rawCode) async {
     final code = rawCode.trim().toUpperCase();
     if (code.length != 6) throw "请输入完整的 6 位邀请码";
     if (code == inviteCode) throw "你已经在这个空间里啦";
 
-    final dio = _restDio();
-    final spResp = await dio.get(
-      "/spaces",
-      queryParameters: {"invite_code": "eq.$code", "select": "id,invite_code"},
-    );
-    final spList = spResp.data as List;
-    if (spList.isEmpty) {
-      throw "邀请码无效或已失效，请核对后重试";
+    Future<void> runJoin() async {
+      final dio = _restDio();
+
+      // 1. 校验邀请码并获取目标 space_id 与关系类型
+      final spResp = await dio.get(
+        "/spaces",
+        queryParameters: {
+          "invite_code": "eq.$code",
+          "select": "id,invite_code,relation_type",
+        },
+      );
+      final spList = spResp.data is List ? spResp.data as List : const [];
+      if (spList.isEmpty) {
+        throw "邀请码无效或已失效，请核对后重试";
+      }
+      final spRow = spList.first as Map;
+      final targetSpaceId = spRow["id"].toString();
+      final targetRelation =
+      (spRow["relation_type"] ?? "study").toString().trim();
+
+      // 2. 一次性获取成员数量与搭档昵称
+      final membersResp = await dio.get(
+        "/profiles",
+        queryParameters: {
+          "space_id": "eq.$targetSpaceId",
+          "select": "id,nickname",
+        },
+      );
+      final members =
+      membersResp.data is List ? membersResp.data as List : const [];
+      if (members.length >= 2) {
+        throw "该空间已满员（双人上限）";
+      }
+
+      String? foundPartnerId;
+      String? foundPartnerName;
+      for (final m in members) {
+        if (m is Map && m["id"].toString() != userId) {
+          foundPartnerId = m["id"].toString();
+          final pName = (m["nickname"] ?? "").toString().trim();
+          foundPartnerName = pName.isNotEmpty ? pName : "搭档";
+          break;
+        }
+      }
+
+      // 3. 切换个人档案到目标空间
+      await _restDio(prefer: "return=minimal").patch(
+        "/profiles",
+        queryParameters: {"id": "eq.$userId"},
+        data: {"space_id": targetSpaceId},
+      );
+
+      // 4. 完整迁移本人待办与日程
+      await _migrateMyItemsToSpace(targetSpaceId);
+
+      if (foundPartnerId != partnerId) {
+        partnerRemark = null;
+        await _prefs.remove("auth_partner_remark");
+      }
+      spaceId = targetSpaceId;
+      inviteCode = code;
+      relationType = targetRelation.isNotEmpty ? targetRelation : "study";
+      partnerId = foundPartnerId;
+      rawPartnerNickname = foundPartnerName;
+      await _persistSpaceCache();
+      notifyListeners();
     }
 
-    final targetSpaceId = spList.first["id"].toString();
-
-    final countResp = await dio.get(
-      "/profiles",
-      queryParameters: {"space_id": "eq.$targetSpaceId", "select": "id"},
-    );
-    if ((countResp.data as List).length >= 2) {
-      throw "该空间已满员（双人上限）";
+    try {
+      await runJoin();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        try {
+          await runJoin();
+          return;
+        } on DioException catch (retryErr) {
+          throw _parseSpaceOpError(retryErr);
+        }
+      }
+      throw _parseSpaceOpError(e);
     }
-
-    await dio.patch(
-      "/items",
-      queryParameters: {"owner_id": "eq.$userId"},
-      data: {"space_id": targetSpaceId},
-    );
-
-    await dio.patch(
-      "/profiles",
-      queryParameters: {"id": "eq.$userId"},
-      data: {"space_id": targetSpaceId},
-    );
-
-    spaceId = targetSpaceId;
-    inviteCode = code;
-    await syncProfileAndSpace();
   }
 
-  /// 任意一方自主退出二人空间（为当前用户创建新个人空间，并将名下待办日程迁出）
+  /// 任意一方自主退出二人空间（为当前用户创建新个人空间，并将名下待办日程完整迁出）
   Future<void> leaveDualSpace() async {
     if (!isLoggedIn || !hasPartner) return;
-    final dio = _restDio();
-    final newCode = _generate6DigitCode();
 
-    final spaceResp = await dio.post("/spaces", data: {
-      "invite_code": newCode,
-      "created_by": userId,
-    });
-    final spaceRow = (spaceResp.data as List).first as Map<String, dynamic>;
-    final newSpaceId = spaceRow["id"].toString();
+    Future<void> runLeave() async {
+      final newCode = _generate6DigitCode();
 
-    await dio.patch(
-      "/items",
-      queryParameters: {"owner_id": "eq.$userId"},
-      data: {"space_id": newSpaceId},
-    );
+      // 1. 创建新的独立个人空间
+      final spaceResp =
+      await _restDio(prefer: "return=representation").post("/spaces", data: {
+        "invite_code": newCode,
+        "created_by": userId,
+      });
+      final spaceList =
+      spaceResp.data is List ? spaceResp.data as List : const [];
+      if (spaceList.isEmpty) {
+        throw "创建独立空间失败，请检查 spaces 表写入权限";
+      }
+      final newSpaceId = (spaceList.first as Map)["id"].toString();
 
-    await dio.patch(
-      "/profiles",
-      queryParameters: {"id": "eq.$userId"},
-      data: {"space_id": newSpaceId},
-    );
+      // 2. 更新档案空间归属
+      await _restDio(prefer: "return=minimal").patch(
+        "/profiles",
+        queryParameters: {"id": "eq.$userId"},
+        data: {"space_id": newSpaceId},
+      );
 
-    spaceId = newSpaceId;
-    inviteCode = newCode;
-    partnerId = null;
-    rawPartnerNickname = null;
-    partnerRemark = null;
-    await _prefs.remove("auth_partner_remark");
-    await _persistSpaceCache();
-    notifyListeners();
+      // 3. 迁出本人待办与日程
+      await _migrateMyItemsToSpace(newSpaceId);
+
+      spaceId = newSpaceId;
+      inviteCode = newCode;
+      relationType = "study";
+      partnerId = null;
+      rawPartnerNickname = null;
+      partnerRemark = null;
+      await _prefs.remove("auth_partner_remark");
+      await _persistSpaceCache();
+      notifyListeners();
+    }
+
+    try {
+      await runLeave();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && await tryRefreshSession()) {
+        try {
+          await runLeave();
+          return;
+        } on DioException catch (retryErr) {
+          throw _parseSpaceOpError(retryErr);
+        }
+      }
+      throw _parseSpaceOpError(e);
+    }
+  }
+
+  String _parseSpaceOpError(DioException e) {
+    final code = e.response?.statusCode;
+    final data = e.response?.data;
+    String detail = "";
+    if (data is Map) {
+      detail = (data["message"] ?? data["details"] ?? data["hint"] ?? "")
+          .toString();
+    } else if (data != null) {
+      detail = data.toString();
+    }
+    if (code == 401) return "登录状态已过期，请重新登录后再试";
+    if (code == 403) {
+      return "云端权限受限（403）${detail.isNotEmpty ? '：$detail' : '，请检查 Supabase 表 RLS 策略'}";
+    }
+    if (detail.isNotEmpty) return "操作失败（HTTP $code）：$detail";
+    return _parseAuthError(e);
   }
 
   /// 更新当前用户的云端昵称（若档案行不存在则自动补建，并带 Token 自动续期）
@@ -450,7 +661,7 @@ class AuthSpaceService extends ChangeNotifier {
     final uid = userId!;
 
     Future<void> executeDelete() async {
-      final dio = _restDio();
+      final dio = _restDio(prefer: "return=minimal");
       // 1. 删除本人名下的待办、日程与信号记录
       await dio.delete(
         "/items",
@@ -497,6 +708,7 @@ class AuthSpaceService extends ChangeNotifier {
     nickname = null;
     spaceId = null;
     inviteCode = null;
+    relationType = "study";
     partnerId = null;
     rawPartnerNickname = null;
     partnerRemark = null;
@@ -508,6 +720,7 @@ class AuthSpaceService extends ChangeNotifier {
       "auth_nickname",
       "auth_space_id",
       "auth_invite_code",
+      "auth_space_relation",
       "auth_partner_id",
       "auth_partner_nickname",
       "auth_partner_remark",
@@ -523,6 +736,7 @@ class AuthSpaceService extends ChangeNotifier {
     if (inviteCode != null) {
       await _prefs.setString("auth_invite_code", inviteCode!);
     }
+    await _prefs.setString("auth_space_relation", relationType);
     if (partnerId != null) {
       await _prefs.setString("auth_partner_id", partnerId!);
     } else {

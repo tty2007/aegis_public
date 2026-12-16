@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,14 +12,19 @@ class AppSettings extends ChangeNotifier {
   String themeMode = "auto";
   bool autoCheckUpdate = true;
 
-  // 首页看板与纪念日/语录设置
+  // 首页看板与纪念日/语录设置（纯用户自定义）
   bool showTipsBanner = true;
   bool enableMilestone = false;
   String milestoneTitle = "重要日子";
   DateTime? milestoneDate;
   String badgeTitle = "同行伙伴";
-  List<String> enabledTipCategories = ['encouragement', 'partner'];
+  List<String> enabledTipCategories = [];
   List<String> customTips = [];
+
+  // 搭档新贴士临时透传状态（未开启看板时持续展示，需用户点击后才消失）
+  String? unreadPartnerTip;
+  String _lastSeenPartnerTipSig = "";
+  Future<void> Function(List<String> tips)? onSyncCustomTips;
 
   // 番茄钟基础与进阶设置
   int pomodoroFocusMins = 25;
@@ -56,6 +62,24 @@ class AppSettings extends ChangeNotifier {
 
   TimeOfDay get dndStart => TimeOfDay(hour: dndStartHour, minute: dndStartMinute);
   TimeOfDay get dndEnd => TimeOfDay(hour: dndEndHour, minute: dndEndMinute);
+
+  /// 将文本中的 [YYYY-MM-DD至今天数] 实时换算为累计天数
+  static String resolveTipText(String raw) {
+    if (!raw.contains("至今天数]")) return raw;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return raw.replaceAllMapped(
+      RegExp(r'\[(\d{4}-\d{2}-\d{2})至今天数\]'),
+          (match) {
+        final dateStr = match.group(1);
+        final parsed = dateStr != null ? DateTime.tryParse(dateStr) : null;
+        if (parsed == null) return match.group(0) ?? "";
+        final start = DateTime(parsed.year, parsed.month, parsed.day);
+        final diff = today.difference(start).inDays + 1;
+        return "${diff < 1 ? 1 : diff}";
+      },
+    );
+  }
 
   /// 计算纪念日/重要日子累计天数（未开启或未选日期时返回 0）
   int get milestoneDays {
@@ -104,6 +128,8 @@ class AppSettings extends ChangeNotifier {
 
     // 读取看板与纪念日/语录配置
     showTipsBanner = _prefs.getBool("aegis_show_tips_banner") ?? true;
+    _lastSeenPartnerTipSig =
+        _prefs.getString("aegis_last_seen_partner_tip_sig") ?? "";
     enableMilestone = _prefs.getBool("aegis_enable_milestone") ?? false;
     milestoneTitle = _prefs.getString("aegis_milestone_title") ?? "重要日子";
     badgeTitle = _prefs.getString("aegis_badge_title") ?? "同行伙伴";
@@ -111,8 +137,7 @@ class AppSettings extends ChangeNotifier {
     if (savedDateStr != null && savedDateStr.isNotEmpty) {
       milestoneDate = DateTime.tryParse(savedDateStr);
     }
-    enabledTipCategories = _prefs.getStringList("aegis_tip_categories") ??
-        ['encouragement', 'partner'];
+    enabledTipCategories = [];
     customTips = _prefs.getStringList("aegis_custom_tips") ?? [];
 
     pomodoroFocusMins = _prefs.getInt("pomodoro_focus_mins") ?? 25;
@@ -129,7 +154,8 @@ class AppSettings extends ChangeNotifier {
     fullscreenAutoDark = _prefs.getBool("aegis_fullscreen_auto_dark") ?? false;
 
     notifyPartnerTodoDone = _prefs.getBool("aegis_notify_partner_todo") ?? true;
-    notifyPartnerScheduleChange = _prefs.getBool("aegis_notify_partner_schedule") ?? true;
+    notifyPartnerScheduleChange =
+        _prefs.getBool("aegis_notify_partner_schedule") ?? true;
     dndEnabled = _prefs.getBool("aegis_dnd_enabled") ?? true;
     dndStartHour = _prefs.getInt("aegis_dnd_start_h") ?? 23;
     dndStartMinute = _prefs.getInt("aegis_dnd_start_m") ?? 0;
@@ -140,7 +166,8 @@ class AppSettings extends ChangeNotifier {
     _remindBeforeMinutes = _prefs.getInt("remind_before_minutes") ?? 15;
     autoCarryOverTodos = _prefs.getBool("aegis_auto_carry_over_todos") ?? true;
     completedCleanupDays = _prefs.getInt("aegis_completed_cleanup_days") ?? 0;
-    scheduleDefaultRemindMins = _prefs.getInt("aegis_schedule_default_remind") ?? 15;
+    scheduleDefaultRemindMins =
+        _prefs.getInt("aegis_schedule_default_remind") ?? 15;
     weekStartDay = _prefs.getInt("aegis_week_start_day") ?? 1;
 
     final rawAch = _prefs.getString("unlocked_achievements");
@@ -155,8 +182,36 @@ class AppSettings extends ChangeNotifier {
   // 看板与纪念日/语录配置写入
   Future<void> setShowTipsBanner(bool v) async {
     showTipsBanner = v;
+    if (v) {
+      unreadPartnerTip = null;
+    }
     await _prefs.setBool("aegis_show_tips_banner", v);
     notifyListeners();
+  }
+
+  /// 收到搭档新贴士：未开启常驻看板时持续浮现，必须用户点击后才消失
+  bool receivePartnerTip(String tipText, double updatedAt) {
+    final clean = tipText.trim();
+    if (clean.isEmpty) return false;
+    final sig = "${updatedAt.toStringAsFixed(2)}\vert{}$clean";
+    if (sig == _lastSeenPartnerTipSig) return false;
+
+    _lastSeenPartnerTipSig = sig;
+    unawaited(_prefs.setString("aegis_last_seen_partner_tip_sig", sig));
+
+    if (!showTipsBanner) {
+      unreadPartnerTip = clean;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// 用户点击看板后收起临时透传贴士
+  void dismissUnreadPartnerTip() {
+    if (unreadPartnerTip != null) {
+      unreadPartnerTip = null;
+      notifyListeners();
+    }
   }
 
   Future<void> setEnableMilestone(bool v) async {
@@ -176,7 +231,8 @@ class AppSettings extends ChangeNotifier {
     }
     if (date != null) {
       milestoneDate = DateTime(date.year, date.month, date.day);
-      await _prefs.setString("aegis_milestone_date", milestoneDate!.toIso8601String());
+      await _prefs.setString(
+          "aegis_milestone_date", milestoneDate!.toIso8601String());
     }
     if (badge != null && badge.trim().isNotEmpty) {
       badgeTitle = badge.trim();
@@ -186,14 +242,8 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> toggleTipCategory(String category, bool enabled) async {
-    final next = List<String>.from(enabledTipCategories);
-    if (enabled) {
-      if (!next.contains(category)) next.add(category);
-    } else {
-      next.remove(category);
-    }
-    enabledTipCategories = next;
-    await _prefs.setStringList("aegis_tip_categories", next);
+    enabledTipCategories = [];
+    await _prefs.setStringList("aegis_tip_categories", const []);
     notifyListeners();
   }
 
@@ -203,6 +253,7 @@ class AppSettings extends ChangeNotifier {
     customTips = [...customTips, clean];
     await _prefs.setStringList("aegis_custom_tips", customTips);
     notifyListeners();
+    unawaited(onSyncCustomTips?.call(customTips));
   }
 
   Future<void> updateCustomTip(int index, String text) async {
@@ -213,6 +264,7 @@ class AppSettings extends ChangeNotifier {
     customTips = next;
     await _prefs.setStringList("aegis_custom_tips", next);
     notifyListeners();
+    unawaited(onSyncCustomTips?.call(customTips));
   }
 
   Future<void> removeCustomTip(int index) async {
@@ -222,6 +274,7 @@ class AppSettings extends ChangeNotifier {
     customTips = next;
     await _prefs.setStringList("aegis_custom_tips", next);
     notifyListeners();
+    unawaited(onSyncCustomTips?.call(customTips));
   }
 
   Future<void> bindRole(String role) async {
@@ -306,7 +359,8 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setDndTime({required bool isStart, required TimeOfDay time}) async {
+  Future<void> setDndTime(
+      {required bool isStart, required TimeOfDay time}) async {
     if (isStart) {
       dndStartHour = time.hour;
       dndStartMinute = time.minute;
@@ -385,7 +439,8 @@ class AppSettings extends ChangeNotifier {
         "level": targetLv,
         "time": DateTime.now().toString().substring(0, 16),
       };
-      _prefs.setString("unlocked_achievements", jsonEncode(unlockedAchievements));
+      _prefs.setString(
+          "unlocked_achievements", jsonEncode(unlockedAchievements));
     }
   }
 }

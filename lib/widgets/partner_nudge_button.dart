@@ -1,17 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../services/haptic_engine.dart';
-import 'golden_toast.dart';
+import '../core/space_relation_theme.dart';
 import '../services/auth_space_service.dart';
+import '../services/haptic_engine.dart';
+import '../services/inbox_service.dart';
+import 'golden_toast.dart';
 
 class PartnerNudgeButton extends StatefulWidget {
   final String myRole;
-  final Future<void> Function()? onSendNudge;
+  final Future<void> Function() onSendNudge;
 
   const PartnerNudgeButton({
     super.key,
     required this.myRole,
-    this.onSendNudge,
+    required this.onSendNudge,
   });
 
   @override
@@ -19,93 +21,142 @@ class PartnerNudgeButton extends StatefulWidget {
 }
 
 class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  AnimationController? _pulseCtrl;
   DateTime _lastSentAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  late final AnimationController _beatCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 240),
-  );
+  AnimationController get _safePulseCtrl {
+    return _pulseCtrl ??= AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    );
+  }
 
-  String get _partnerName {
-    final raw = (AuthSpaceService.instance.partnerNickname ?? "").trim();
-    return raw.isNotEmpty ? raw : "搭档";
+  @override
+  void initState() {
+    super.initState();
+    _safePulseCtrl;
   }
 
   @override
   void dispose() {
-    _beatCtrl.dispose();
+    _pulseCtrl?.dispose();
     super.dispose();
   }
 
-  void _sendNudge() {
+  void _handleTap(SpaceRelationTheme relTheme) {
     final now = DateTime.now();
-    // 450ms 短节流：既允许快速连续轻敲，又避免单次双震波形打架
-    if (now.difference(_lastSentAt).inMilliseconds < 450) return;
+    if (now.difference(_lastSentAt).inMilliseconds < 1200) return;
     _lastSentAt = now;
 
-    // 1. 立即同步触发动画与天青蓝发出提示，零延迟反馈
-    _beatCtrl.forward(from: 0.0).then((_) {
-      if (mounted) _beatCtrl.reverse();
-    });
+    // 1. 触觉反馈 + 按钮回弹动画 + 提醒弹窗零延迟同步触发
+    unawaited(HapticEngine.instance.lightTap());
+    final ctrl = _safePulseCtrl;
+    unawaited(ctrl.forward(from: 0.0).then((_) {
+      if (mounted) ctrl.reverse();
+    }));
+
+    final partnerName = AuthSpaceService.instance.partnerNickname ?? "搭档";
+    final title = relTheme.formatSendTitle(partnerName);
+    final body = relTheme.formatSendBody(partnerName);
+
     showGoldenToast(
       context,
-      "已轻敲$_partnerName",
-      "已向对方发送震动提醒",
+      title,
+      body,
       direction: ToastDirection.sent,
     );
 
-    // 2. 后台并行触发马达震动与云端发送，不阻塞 UI
-    unawaited(HapticEngine.instance.heartbeatNudge());
-    if (widget.onSendNudge != null) {
-      unawaited(widget.onSendNudge!());
-    }
+    unawaited(InboxService.instance.addMessage(
+      type: InboxType.nudge,
+      title: title,
+      body: body,
+      isSent: true,
+    ));
+    // 2. 云端信号后台异步发送，不阻塞界面交互
+    unawaited(() async {
+      try {
+        await widget.onSendNudge();
+      } catch (_) {
+        if (mounted) {
+          showGoldenToast(context, "轻敲发送失败", "网络波动，请稍后再试");
+        }
+      }
+    }());
   }
 
   @override
   Widget build(BuildContext context) {
+    final pulseCtrl = _safePulseCtrl;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
 
     return ListenableBuilder(
       listenable: AuthSpaceService.instance,
       builder: (context, _) {
-        // 未绑定搭档时自动隐藏，不占用顶栏空间
-        if (!AuthSpaceService.instance.hasPartner) {
-          return const SizedBox.shrink();
-        }
+        final relTheme = SpaceRelationTheme.fromType(
+          AuthSpaceService.instance.relationType,
+        );
+        final partnerName = AuthSpaceService.instance.partnerNickname ?? "搭档";
+        final primary = relTheme.resolvePrimary(isDark);
+        final secondary = relTheme.resolveSecondary(isDark);
+
+        final baseSurface = isDark ? const Color(0xFF1E293B) : Colors.white;
+        final bgStart = Color.alphaBlend(
+          primary.withValues(alpha: isDark ? 0.24 : 0.13),
+          baseSurface,
+        );
+        final bgEnd = Color.alphaBlend(
+          secondary.withValues(alpha: isDark ? 0.14 : 0.06),
+          baseSurface,
+        );
 
         return Tooltip(
-          message: "轻敲$_partnerName",
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _sendNudge,
-            child: AnimatedBuilder(
-              animation: _beatCtrl,
-              builder: (context, child) {
-                final scale = 1.0 + _beatCtrl.value * 0.18;
-                return Transform.scale(
-                  scale: scale,
-                  child: Container(
-                    width: 34,
-                    height: 34,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: accent.withValues(alpha: isDark ? 0.16 : 0.09),
-                      border: Border.all(
-                        color: accent.withValues(alpha: 0.36),
-                        width: 0.9,
-                      ),
+          message: "${relTheme.buttonLabel}$partnerName",
+          child: AnimatedBuilder(
+            animation: pulseCtrl,
+            builder: (context, child) {
+              final scale = 1.0 - (pulseCtrl.value * 0.12);
+              return Transform.scale(scale: scale, child: child);
+            },
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _handleTap(relTheme),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [bgStart, bgEnd],
                     ),
+                    border: Border.all(
+                      color: primary.withValues(alpha: isDark ? 0.65 : 0.45),
+                      width: 1.25,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: primary.withValues(alpha: isDark ? 0.24 : 0.16),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Center(
                     child: Icon(
                       Icons.waving_hand_rounded,
-                      size: 16,
-                      color: accent,
+                      size: 16.5,
+                      color: primary,
                     ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
           ),
         );

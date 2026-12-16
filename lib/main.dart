@@ -24,25 +24,18 @@ import 'pages/todo_page.dart';
 import 'pages/schedule_page.dart';
 import 'pages/pomodoro_page.dart';
 import 'pages/setting_page.dart';
+import 'core/space_relation_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = AppSettings();
-
-  // 1. 仅并行等待本地 SharedPreferences 缓存读取（通常 < 30ms）
-  await Future.wait([
-    settings.init(),
-    AuthSpaceService.instance.init(),
-    InboxService.instance.init(),
-  ]);
-
-  // 2. 立即渲染首帧界面，零网络等待
-  runApp(AegisMobileApp(settings: settings));
-
-  // 3. 通知权限、后台保活与云端配置全部放到首帧之后异步启动
-  unawaited(NotificationService.instance.init());
-  unawaited(BackgroundKeepAlive.initAndStart());
+  await settings.init();
+  await AuthSpaceService.instance.init();
+  await InboxService.instance.init();
+  await NotificationService.instance.init();
+  await BackgroundKeepAlive.initAndStart();
   AppConstants.fetchCloudConfig();
+  runApp(AegisMobileApp(settings: settings));
 }
 
 class AegisMobileApp extends StatefulWidget {
@@ -160,6 +153,13 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   int _profileSyncTick = 0;
   bool _collapseHeader = false;
   DateTime _lastHeaderToggleAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastHeartbeatSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // 增量同步内存基线（按 id 索引所有有效业务行）
+  final Map<int, TodoRow> _allItemsById = {};
+  double _maxServerUpdatedAt = 0.0;
+  bool _hasCompletedFullSync = false;
+  Future<void>? _activePullFuture;
 
   Offset? _voiceFabOffset;
   bool _isDraggingVoiceFab = false;
@@ -188,15 +188,36 @@ class _MainHomeScreenState extends State<MainHomeScreen>
 
   Timer? _syncTimer;
 
-  bool _isNudgeRow(Map<String, dynamic> r) {
+  bool _isHeartbeatRow(Map<String, dynamic> r) {
     final src = (r["source"] ?? "").toString();
     final title = (r["title"] ?? "").toString();
-    return src == "nudge" ||
+    return src == "heartbeat" ||
+        title == "__AEGIS_HEARTBEAT__" ||
+        title == "heartbeat";
+  }
+
+  bool _isSignalRow(Map<String, dynamic> r) {
+    final src = (r["source"] ?? "").toString();
+    final title = (r["title"] ?? "").toString();
+    return _isHeartbeatRow(r) ||
+        src == "nudge" ||
+        src == "deleted" ||
+        title == "__AEGIS_TIP_SYNC__" ||
         title == "__AEGIS_NUDGE__" ||
         title == "__AEGIS_LOVE_NUDGE__" ||
         title == "__AEGIS_SNAP_REQ__" ||
-        title == "__AEGIS_SNAP_RES__" ||
-        title == "heartbeat";
+        title == "__AEGIS_SNAP_RES__";
+  }
+
+  /// 心跳间隔放宽至 60 秒，大幅减少数据库死元组产生
+  void _reportPresenceHeartbeat({bool force = false}) {
+    if (!_auth.isLoggedIn) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastHeartbeatSentAt).inSeconds < 60) {
+      return;
+    }
+    _lastHeartbeatSentAt = now;
+    unawaited(_cloud.sendHeartbeat().catchError((_) {}));
   }
 
   Widget _buildAnimatedTopBar() {
@@ -425,8 +446,14 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     _navIndex = widget.initialNavIndex;
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.settings.onSyncCustomTips = (tips) => _cloud.syncCustomTips(tips);
+    if (widget.settings.customTips.isNotEmpty) {
+      unawaited(
+          _cloud.syncCustomTips(widget.settings.customTips).catchError((_) {}));
+    }
     _loadLocalCache();
-    _pullCloudData();
+    _reportPresenceHeartbeat(force: true);
+    _pullCloudData(forceFull: true);
     unawaited(_loadVoiceFabOffset());
     _startSyncTimer();
     Future.delayed(const Duration(seconds: 2), _silentCheckUpdate);
@@ -435,8 +462,8 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_auth.syncProfileAndSpace());
-      unawaited(_pullCloudData());
+      _reportPresenceHeartbeat(force: true);
+      unawaited(_pullCloudData(forceFull: true));
       _startSyncTimer();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
@@ -454,10 +481,16 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       final decoded = jsonDecode(rawJson) as List<dynamic>;
       final all = decoded
           .map((e) => TodoRow.from(e as Map))
-          .where((r) => !_isNudgeRow(r))
+          .where((r) => !_isSignalRow(r))
           .toList();
 
       if (mounted && _myRows.isEmpty && _partnerRows.isEmpty) {
+        for (final r in all) {
+          final id = r["id"] as int?;
+          if (id != null) {
+            _allItemsById[id] = r;
+          }
+        }
         final cachedMine = all.where((r) => r["owner"] == "tong").toList();
         setState(() {
           _myRows = cachedMine;
@@ -474,6 +507,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.settings.onSyncCustomTips = null;
     _syncTimer?.cancel();
     super.dispose();
   }
@@ -491,54 +525,45 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     } catch (_) {}
   }
 
-  /// 接收后台保活服务在息屏/后台期间已经弹窗提醒过的轻敲记录，补录入收件箱
-  Future<void> _drainBackgroundPendingNudges(
-      SharedPreferences prefs, String uid) async {
-    final pendingKey = "aegis_bg_pending_nudges_$uid";
-    final raw = prefs.getString(pendingKey);
-    if (raw == null || raw.isEmpty) return;
-    await prefs.remove(pendingKey);
-
-    try {
-      final list = jsonDecode(raw) as List<dynamic>;
-      for (final item in list) {
-        if (item is! Map) continue;
-        final title = (item["title"] ?? "").toString();
-        final body = (item["body"] ?? "").toString();
-        final isLove = item["isLove"] == true;
-        if (title.isEmpty) continue;
-
-        unawaited(InboxService.instance.addMessage(
-          type: InboxType.nudge,
-          title: title,
-          body: body,
-        ));
-        if (mounted && isLove && _auth.isLoveEasterEggAllowed) {
-          RomanticHeartOverlay.show(context, customMessage: body);
-        }
-      }
-    } catch (_) {}
+  Future<void> _pullCloudData({bool forceFull = false}) {
+    if (_activePullFuture != null && !forceFull) {
+      return _activePullFuture!;
+    }
+    final future =
+    _executePullCloudData(forceFull: forceFull).whenComplete(() {
+      _activePullFuture = null;
+    });
+    _activePullFuture = future;
+    return future;
   }
 
-  Future<void> _pullCloudData() async {
+  Future<void> _executePullCloudData({bool forceFull = false}) async {
     if (!_auth.isLoggedIn) return;
+    _reportPresenceHeartbeat();
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      final uid = _auth.userId ?? "guest";
-      final sharedNudgeTsKey = "aegis_last_partner_nudge_ts_$uid";
-
-      // 同步后台保活服务已处理的时间戳与收件箱补录，防止前后台重复弹窗
-      final bgSavedTs = prefs.getDouble(sharedNudgeTsKey);
-      if (bgSavedTs != null && bgSavedTs > _lastPartnerNudgeTs) {
-        _lastPartnerNudgeTs = bgSavedTs;
-      }
-      await _drainBackgroundPendingNudges(prefs, uid);
-
       _profileSyncTick++;
-      if (_profileSyncTick % 2 == 1) {
-        final prevRaw = _auth.rawPartnerNickname;
-        await _auth.syncProfileAndSpace();
+      final shouldSyncProfile = forceFull || _profileSyncTick % 2 == 1;
+      final prevRaw = _auth.rawPartnerNickname;
+
+      // 首次同步或强制校对时拉取全量，日常轮询与下拉刷新拉取（游标 - 15秒容差）增量变更
+      final useFullSync =
+          forceFull || !_hasCompletedFullSync || _maxServerUpdatedAt <= 0;
+
+      // 档案同步与业务数据拉取并发执行，消除串行等待
+      final profileFuture = shouldSyncProfile
+          ? _auth.syncProfileAndSpace()
+          : Future<void>.value();
+      final itemsFuture = useFullSync
+          ? _cloud.fetchAll()
+          : _cloud.fetchDelta(
+        (_maxServerUpdatedAt - 15.0).clamp(0, double.infinity),
+      );
+
+      final results =
+      await Future.wait<dynamic>([profileFuture, itemsFuture]);
+      final fetchedRows = results[1] as List<TodoRow>;
+
+      if (shouldSyncProfile) {
         final currRaw = _auth.rawPartnerNickname;
         if (prevRaw != null &&
             currRaw != null &&
@@ -555,21 +580,50 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       }
 
-      final allRaw = await _cloud.fetchAll();
+      for (final r in fetchedRows) {
+        final ts = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
+        if (ts > _maxServerUpdatedAt) {
+          _maxServerUpdatedAt = ts;
+        }
+      }
+
       final partnerName = _auth.partnerNickname ?? "搭档";
       final myDisplayName = _auth.nickname ?? "你";
       final isDndNow = widget.settings.isInDndPeriod;
 
-      // 1. 提取对方的轻敲 / 专属爱心雨信号行，写入收件箱并弹出「收到」横幅
+      // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士信号行
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
-      for (final r in allRaw) {
-        if (r["owner"] == "ning" && _isNudgeRow(r)) {
+      String latestPartnerTip = "";
+      double latestPartnerTipTs = 0.0;
+
+      for (final r in fetchedRows) {
+        if (r["owner"] == "ning" && _isSignalRow(r)) {
+          if (_isHeartbeatRow(r)) continue;
           final title = (r["title"] ?? "").toString();
+          final ts = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
+
+          if (title == "__AEGIS_TIP_SYNC__") {
+            if (ts > latestPartnerTipTs) {
+              latestPartnerTipTs = ts;
+              final rawNote = (r["note"] ?? "").toString().trim();
+              if (rawNote.startsWith("[")) {
+                try {
+                  final list = jsonDecode(rawNote) as List<dynamic>;
+                  if (list.isNotEmpty) {
+                    latestPartnerTip = list.last.toString().trim();
+                  }
+                } catch (_) {}
+              } else {
+                latestPartnerTip = rawNote;
+              }
+            }
+            continue;
+          }
+
           if (title == "__AEGIS_SNAP_REQ__" || title == "__AEGIS_SNAP_RES__") {
             continue;
           }
-          final ts = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
           if (ts > latestPartnerNudgeTs) {
             latestPartnerNudgeTs = ts;
             latestPartnerNudgeTitle = title;
@@ -577,36 +631,56 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       }
 
+      // 1A. 搭档更新了自定义贴士：未读时临时展开顶部看板 + 写入收件箱 + 弹出收到横幅
+      if (latestPartnerTip.isNotEmpty &&
+          widget.settings
+              .receivePartnerTip(latestPartnerTip, latestPartnerTipTs)) {
+        if (_collapseHeader && mounted) {
+          setState(() => _collapseHeader = false);
+        }
+        final resolvedTip = AppSettings.resolveTipText(latestPartnerTip);
+        final tipToastTitle = "$partnerName写了新贴士";
+        unawaited(InboxService.instance.addMessage(
+          type: InboxType.tip,
+          title: tipToastTitle,
+          body: resolvedTip,
+        ));
+        if (mounted) {
+          showGoldenToast(
+            context,
+            tipToastTitle,
+            resolvedTip,
+            direction: ToastDirection.received,
+          );
+        }
+      }
+
       if (!_partnerInit) {
         if (latestPartnerNudgeTs > _lastPartnerNudgeTs) {
           _lastPartnerNudgeTs = latestPartnerNudgeTs;
         }
-        await prefs.setDouble(sharedNudgeTsKey, _lastPartnerNudgeTs);
       } else if (latestPartnerNudgeTs > _lastPartnerNudgeTs + 0.1) {
         _lastPartnerNudgeTs = latestPartnerNudgeTs;
-        await prefs.setDouble(sharedNudgeTsKey, latestPartnerNudgeTs);
-
+        final relTheme = SpaceRelationTheme.fromType(_auth.relationType);
         final isLoveSignal = _auth.isLoveEasterEggAllowed &&
             latestPartnerNudgeTitle == "__AEGIS_LOVE_NUDGE__";
-        final toastTitle =
-        isLoveSignal ? "收到$partnerName的爱心雨" : "收到$partnerName的轻敲";
+        final toastTitle = isLoveSignal
+            ? "收到$partnerName的爱心雨"
+            : relTheme.formatReceiveTitle(partnerName);
         final toastBody = isLoveSignal
             ? "$partnerName对你说：$myDisplayName，我也超级爱你❤️"
-            : "$partnerName轻敲了你一下";
+            : relTheme.formatReceiveBody(partnerName);
 
         if (!isDndNow) {
           unawaited(HapticEngine.instance.heartbeatNudge());
-          unawaited(NotificationService.instance.notifyPartnerNudge(
-            partnerName,
-            isLove: isLoveSignal,
-            customBody: toastBody,
-          ));
+          unawaited(NotificationService.instance.notifyPartnerNudge(partnerName));
         }
 
         unawaited(InboxService.instance.addMessage(
-          type: InboxType.nudge,
+          type: isLoveSignal ? InboxType.love : InboxType.nudge,
           title: toastTitle,
           body: toastBody,
+          isSent: false,
         ));
 
         if (mounted) {
@@ -625,8 +699,33 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       }
 
-      // 2. 过滤掉信号行，保持待办与日程纯净
-      final all = allRaw.where((r) => !_isNudgeRow(r)).toList();
+      // 2. 合并业务数据（全量模式重建本地表，增量模式按 id 更新或移除软删除行）
+      if (useFullSync) {
+        _allItemsById.clear();
+        for (final r in fetchedRows) {
+          if (_isSignalRow(r)) continue;
+          final id = r["id"] as int?;
+          if (id != null) {
+            _allItemsById[id] = r;
+          }
+        }
+        _hasCompletedFullSync = true;
+      } else {
+        for (final r in fetchedRows) {
+          final id = r["id"] as int?;
+          if (id == null) continue;
+          final src = (r["source"] ?? "").toString();
+          if (src == "deleted") {
+            _allItemsById.remove(id);
+          } else if (!_isSignalRow(r)) {
+            _allItemsById[id] = r;
+          }
+        }
+      }
+
+      final all = _allItemsById.values.toList()
+        ..sort((a, b) =>
+            ((a["id"] as int?) ?? 0).compareTo((b["id"] as int?) ?? 0));
       final mine = all.where((r) => r["owner"] == "tong").toList();
       final partner = all.where((r) => r["owner"] == "ning").toList();
       final partnerTodos = partner
@@ -749,7 +848,8 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           widget.settings.remindBeforeMinutes,
         ));
       }
-      final cacheKey = "aegis_cached_todos_$uid";
+      final prefs = await SharedPreferences.getInstance();
+      final cacheKey = "aegis_cached_todos_${_auth.userId ?? 'guest'}";
       await prefs.setString(cacheKey, jsonEncode(all));
     } catch (_) {}
   }
@@ -777,7 +877,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         cloud: _cloud,
         myRows: _myRows,
         partnerRows: _partnerRows,
-        onRefresh: _pullCloudData,
+        onRefresh: () => _pullCloudData(forceFull: !_hasCompletedFullSync),
         onScrollCollapseChanged: _handleScrollCollapseChanged,
       ),
       SchedulePage(
@@ -785,13 +885,13 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         cloud: _cloud,
         myRows: _myRows,
         partnerRows: _partnerRows,
-        onRefresh: _pullCloudData,
+        onRefresh: () => _pullCloudData(forceFull: !_hasCompletedFullSync),
         onScrollCollapseChanged: _handleScrollCollapseChanged,
       ),
       PomodoroPage(settings: widget.settings),
       SettingPage(
         settings: widget.settings,
-        onSyncNow: _pullCloudData,
+        onSyncNow: () => _pullCloudData(forceFull: true),
         onOpenSpacePairing: widget.onOpenSpacePairing,
       ),
     ];

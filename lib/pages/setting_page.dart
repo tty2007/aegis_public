@@ -9,6 +9,7 @@ import '../widgets/fluent_motion.dart';
 import '../services/notification_service.dart';
 import '../widgets/tips_config_sheet.dart';
 import '../services/auth_space_service.dart';
+import '../widgets/space_pairing_sheet.dart';
 
 class SettingPage extends StatefulWidget {
   final AppSettings settings;
@@ -1138,7 +1139,10 @@ class _SettingPageState extends State<SettingPage> {
                           trailingText: hasPartner
                               ? "已绑定「$partnerName」"
                               : "邀请码 ${auth.inviteCode ?? ''}",
-                          onTap: () => widget.onOpenSpacePairing?.call(),
+                          onTap: () => showSpacePairingSheet(
+                            context,
+                            onSyncNow: widget.onSyncNow,
+                          ),
                         ),
                       ],
                     ),
@@ -1440,20 +1444,41 @@ class _SettingPageState extends State<SettingPage> {
                     padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         _switchRow(
                           title: "顶部贴士与纪念日看板",
-                          subtitle: "关闭后首页顶部仅保留应用标题与快捷按钮",
+                          subtitle: "关闭后隐藏日常贴士，收到搭档新留言时仍会临时浮现",
                           value: s.showTipsBanner,
                           onChanged: s.setShowTipsBanner,
                         ),
-                        _hairline(),
-                        _navigationRow(
-                          title: "贴士与重要日子设置",
-                          trailingText: s.enableMilestone
-                              ? "已开启纪念日"
-                              : "自定义语录与纪念日",
-                          onTap: () => showTipsConfigSheet(context, s),
+                        AnimatedCrossFade(
+                          duration: const Duration(milliseconds: 240),
+                          reverseDuration: const Duration(milliseconds: 220),
+                          firstCurve: Curves.easeOutCubic,
+                          secondCurve: Curves.easeInCubic,
+                          sizeCurve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          crossFadeState: s.showTipsBanner
+                              ? CrossFadeState.showSecond
+                              : CrossFadeState.showFirst,
+                          firstChild: const SizedBox(
+                            width: double.infinity,
+                            height: 0,
+                          ),
+                          secondChild: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _hairline(),
+                              _navigationRow(
+                                title: "贴士与重要日子设置",
+                                trailingText: s.enableMilestone
+                                    ? "已开启纪念日"
+                                    : "自定义语录与纪念日",
+                                onTap: () => showTipsConfigSheet(context, s),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),

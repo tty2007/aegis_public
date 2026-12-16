@@ -1132,7 +1132,7 @@ class _TodoPageState extends State<TodoPage> {
                                       child: Text(
                                         effectivePartnerScope
                                             ? "$_partnerName的待办（只读）"
-                                            : "科研与日常待办",
+                                            : "日常待办",
                                         style: const TextStyle(
                                           fontSize: 17,
                                           fontWeight: FontWeight.bold,
