@@ -362,7 +362,7 @@ def main():
     push_git(tag)
     publish_github(env, tag, notes, is_prerelease, apk_name)
     gitee_url = publish_gitee_and_clean_old(env, tag, notes, is_prerelease, apk_name)
-    update_supabase_app_config(env, display_ver, gitee_url, notes)
+    update_supabase_app_config(env, target_ver, gitee_url, notes)
     print("\n🎉 全部流程执行完毕！")
 
 

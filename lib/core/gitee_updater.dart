@@ -56,7 +56,7 @@ class GiteeUpdater {
     return "android";
   }
 
-  /// 从 Supabase app_config 表检测新版本
+  /// 从 Supabase app_config 表检测新版本（支持主版本号、预发布后缀及 +构建号比对）
   Future<UpdateInfo?> checkForUpdate() async {
     if (!enableSelfUpdate) return null;
     if (AppConstants.supabaseUrl.isEmpty ||
@@ -66,7 +66,10 @@ class GiteeUpdater {
 
     try {
       final pkg = await PackageInfo.fromPlatform();
-      final currentVersion = pkg.version.trim();
+      final buildNum = pkg.buildNumber.trim();
+      final currentVersion = buildNum.isNotEmpty
+          ? "${pkg.version.trim()}+$buildNum"
+          : pkg.version.trim();
 
       final resp = await _buildDio().get(
         "",
@@ -104,7 +107,8 @@ class GiteeUpdater {
             (minVersion.isNotEmpty &&
                 _isNewerVersion(minVersion, currentVersion));
         return UpdateInfo(
-          version: latestVersion,
+          // 弹窗标题展示干净的主版本号，不暴露 +构建号
+          version: latestVersion.split('+')[0],
           downloadUrl: downloadUrl,
           changelog: changelog,
           isForce: mustForce,
@@ -125,7 +129,7 @@ class GiteeUpdater {
         ? target.downloadUrl
         : target.toString().trim();
     final String verTag = target is UpdateInfo
-        ? target.version
+        ? target.version.replaceAll('+', '_b')
         : DateTime.now().millisecondsSinceEpoch.toString();
 
     if (!enableSelfUpdate || url.isEmpty) return;
@@ -150,10 +154,12 @@ class GiteeUpdater {
     await OpenFilex.open(savePath);
   }
 
-  /// 支持主版本号与预发布后缀（-beta.1 / -beta.2 / 正式版）的语义化版本比对
+  /// 支持主版本号、预发布后缀（-beta.1 / -beta.2 / 正式版）及 +构建号 的语义化版本比对
   bool _isNewerVersion(String remote, String local) {
-    final rSplit = remote.split('+')[0].split('-');
-    final lSplit = local.split('+')[0].split('-');
+    final rParts = remote.split('+');
+    final lParts = local.split('+');
+    final rSplit = rParts[0].split('-');
+    final lSplit = lParts[0].split('-');
 
     final rCore = rSplit[0]
         .split('.')
@@ -175,14 +181,20 @@ class GiteeUpdater {
     final rPre = rSplit.length > 1 ? rSplit.sublist(1).join('-') : '';
     final lPre = lSplit.length > 1 ? lSplit.sublist(1).join('-') : '';
 
-    if (rPre.isEmpty && lPre.isEmpty) return false;
     if (rPre.isEmpty && lPre.isNotEmpty) return true;
     if (rPre.isNotEmpty && lPre.isEmpty) return false;
 
-    final rPreNum =
-        int.tryParse(rPre.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-    final lPreNum =
-        int.tryParse(lPre.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-    return rPreNum > lPreNum;
+    if (rPre != lPre) {
+      final rPreNum =
+          int.tryParse(rPre.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+      final lPreNum =
+          int.tryParse(lPre.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+      if (rPreNum != lPreNum) return rPreNum > lPreNum;
+    }
+
+    // 主版本号与预发布后缀均相同时，比较 + 后面的构建号
+    final rBuild = rParts.length > 1 ? (int.tryParse(rParts[1]) ?? 0) : 0;
+    final lBuild = lParts.length > 1 ? (int.tryParse(lParts[1]) ?? 0) : 0;
+    return rBuild > lBuild;
   }
 }
