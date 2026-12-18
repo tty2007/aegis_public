@@ -21,9 +21,16 @@ class AppSettings extends ChangeNotifier {
   List<String> enabledTipCategories = [];
   List<String> customTips = [];
 
+  static const String _kPartnerTipsKey = "aegis_partner_tips";
+  static const String _kPartnerTipsSyncTsKey = "aegis_partner_tips_sync_ts";
+
+  /// 对方写的自定义贴士（只读缓存，绝不混入 customTips）
+  List<String> partnerTips = [];
+  double lastPartnerTipsSyncTs = 0.0;
+
   // 搭档新贴士临时透传状态（未开启看板时持续展示，需用户点击后才消失）
   String? unreadPartnerTip;
-  String _lastSeenPartnerTipSig = "";
+
   Future<void> Function(List<String> tips)? onSyncCustomTips;
 
   // 番茄钟基础与进阶设置
@@ -127,9 +134,11 @@ class AppSettings extends ChangeNotifier {
     autoCheckUpdate = _prefs.getBool("auto_check_update") ?? true;
 
     // 读取看板与纪念日/语录配置
+    partnerTips = _prefs.getStringList(_kPartnerTipsKey) ?? [];
+    lastPartnerTipsSyncTs = _prefs.getDouble(_kPartnerTipsSyncTsKey) ?? 0.0;
+
     showTipsBanner = _prefs.getBool("aegis_show_tips_banner") ?? true;
-    _lastSeenPartnerTipSig =
-        _prefs.getString("aegis_last_seen_partner_tip_sig") ?? "";
+
     enableMilestone = _prefs.getBool("aegis_enable_milestone") ?? false;
     milestoneTitle = _prefs.getString("aegis_milestone_title") ?? "重要日子";
     badgeTitle = _prefs.getString("aegis_badge_title") ?? "同行伙伴";
@@ -182,28 +191,47 @@ class AppSettings extends ChangeNotifier {
   // 看板与纪念日/语录配置写入
   Future<void> setShowTipsBanner(bool v) async {
     showTipsBanner = v;
-    if (v) {
+    // 只有当本地已有可轮播语录或开启纪念日时，开启常驻看板才收起临时透传贴士
+    if (v &&
+        (customTips.isNotEmpty ||
+            partnerTips.isNotEmpty ||
+            (enableMilestone && milestoneDate != null))) {
       unreadPartnerTip = null;
     }
     await _prefs.setBool("aegis_show_tips_banner", v);
     notifyListeners();
   }
 
-  /// 收到搭档新贴士：未开启常驻看板时持续浮现，必须用户点击后才消失
-  bool receivePartnerTip(String tipText, double updatedAt) {
-    final clean = tipText.trim();
-    if (clean.isEmpty) return false;
-    final sig = "${updatedAt.toStringAsFixed(2)}\vert{}$clean";
-    if (sig == _lastSeenPartnerTipSig) return false;
-
-    _lastSeenPartnerTipSig = sig;
-    unawaited(_prefs.setString("aegis_last_seen_partner_tip_sig", sig));
-
-    if (!showTipsBanner) {
-      unreadPartnerTip = clean;
-    }
+  /// 从云端拉取/实时同步语录列表时调用（不触发 onSyncCustomTips 防止死循环）
+  Future<void> applySyncedCustomTips(List<String> tips) async {
+    final cleaned =
+    tips.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    customTips = cleaned;
+    await _prefs.setStringList("aegis_custom_tips", customTips);
     notifyListeners();
-    return true;
+  }
+
+  /// 用云端对方的完整 tips 列表覆盖本地缓存（含空数组清空），返回是否有新增条目
+  bool replacePartnerTips(List<String> remoteTips, double remoteTs) {
+    if (remoteTs <= lastPartnerTipsSyncTs) return false;
+
+    final cleaned = remoteTips
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final prevSet = partnerTips.toSet();
+    final hasNew = cleaned.any((t) => !prevSet.contains(t));
+
+    lastPartnerTipsSyncTs = remoteTs;
+    partnerTips = cleaned;
+
+    // 独立持久化，绝不写入 customTips
+    _prefs.setStringList(_kPartnerTipsKey, partnerTips);
+    _prefs.setDouble(_kPartnerTipsSyncTsKey, lastPartnerTipsSyncTs);
+
+    notifyListeners();
+    return hasNew;
   }
 
   /// 用户点击看板后收起临时透传贴士
@@ -271,6 +299,25 @@ class AppSettings extends ChangeNotifier {
     if (index < 0 || index >= customTips.length) return;
     final next = List<String>.from(customTips);
     next.removeAt(index);
+    customTips = next;
+    await _prefs.setStringList("aegis_custom_tips", next);
+    notifyListeners();
+    unawaited(onSyncCustomTips?.call(customTips));
+  }
+
+  /// 批量删除自定义贴士（按索引一次性移除，避免多次触发云端同步）
+  Future<void> removeCustomTips(Iterable<int> indices) async {
+    final sorted = indices
+        .where((i) => i >= 0 && i < customTips.length)
+        .toSet()
+        .toList()
+      ..sort((a, b) => b.compareTo(a)); // 倒序删除避免索引偏移
+    if (sorted.isEmpty) return;
+
+    final next = List<String>.from(customTips);
+    for (final idx in sorted) {
+      next.removeAt(idx);
+    }
     customTips = next;
     await _prefs.setStringList("aegis_custom_tips", next);
     notifyListeners();

@@ -118,7 +118,7 @@ Future<void> aegisWidgetBackgroundCallback(Uri? uri) async {
 class DesktopWidgetService {
   static const String qualifiedProviderName =
       "com.aegis.public_app.widget.AegisHomeWidgetProvider";
-  static String _cachedPartnerTip = "";
+  static List<String> _cachedPartnerTips = [];
 
   static Future<void> init() async {
     try {
@@ -136,29 +136,31 @@ class DesktopWidgetService {
     } catch (_) {}
   }
 
-  static String _resolveRelationBadge(String relationType) {
-    switch (relationType) {
-      case "couple":
-      case "love":
-        return "恋爱空间";
-      case "bestie":
-      case "friend":
-        return "挚友空间";
-      case "roommate":
-        return "室友日常";
-      default:
-        return "学习搭子";
+  static List<String> _parseTipNote(String rawNote) {
+    final trimmed = rawNote.trim();
+    if (trimmed.isEmpty) return const [];
+    if (trimmed.startsWith("[")) {
+      try {
+        final list = jsonDecode(trimmed);
+        if (list is List) {
+          return list
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
     }
+    return [trimmed];
   }
 
-  /// 从全量行中自动拆分本人/搭档进度、搭档在线状态与最新贴士并同步桌面
+  /// 从全量行中自动拆分本人/搭档进度、搭档在线状态与双方全部自定义语录并同步桌面
   static Future<void> syncAllRows({
     required List allRows,
     required AppSettings settings,
   }) async {
     final mine = List.empty(growable: true);
     final partner = List.empty(growable: true);
-    String latestTip = "";
+    List<String> partnerTips = [];
     double latestTipTs = 0.0;
     double latestPartnerActiveTs = 0.0;
 
@@ -175,19 +177,9 @@ class DesktopWidgetService {
           latestPartnerActiveTs = ts;
         }
         if (title == "__AEGIS_TIP_SYNC__") {
-          if (ts > latestTipTs) {
+          if (ts >= latestTipTs) {
             latestTipTs = ts;
-            final rawNote = (r["note"] ?? "").toString().trim();
-            if (rawNote.startsWith("[")) {
-              try {
-                final list = jsonDecode(rawNote) as List;
-                if (list.isNotEmpty) {
-                  latestTip = list.last.toString().trim();
-                }
-              } catch (_) {}
-            } else {
-              latestTip = rawNote;
-            }
+            partnerTips = _parseTipNote((r["note"] ?? "").toString());
           }
           continue;
         }
@@ -215,17 +207,18 @@ class DesktopWidgetService {
       myRows: mine,
       partnerRows: partner,
       settings: settings,
-      partnerTip: latestTip,
+      partnerTips: partnerTips,
       isPartnerOnline: isPartnerOnline,
     );
   }
 
-  /// 将最新业务状态同步到桌面小组件
+  /// 将最新业务状态与双方语录轮播池同步到桌面小组件
   static Future<void> syncState({
     required List myRows,
     List partnerRows = const [],
     required AppSettings settings,
     String? partnerTip,
+    List<String>? partnerTips,
     bool isPartnerOnline = false,
   }) async {
     try {
@@ -258,7 +251,7 @@ class DesktopWidgetService {
       // 找出下一条未完成待办
       int nextTodoId = -1;
       String nextTodoTitle =
-      myTotal == 0 ? "暂无待办，点右侧速记一条" : "今日待办已全部完成 🎉";
+      myTotal == 0 ? "暂无待办" : "今日待办已全部完成 🎉";
       for (final t in myTodos) {
         if (t["is_done"] != true) {
           nextTodoId = (t["id"] as int?) ?? -1;
@@ -271,23 +264,45 @@ class DesktopWidgetService {
       final partnerName = auth.partnerNickname ?? "未绑定搭档";
       final relTheme = SpaceRelationTheme.fromType(auth.relationType);
 
-      if (partnerTip != null && partnerTip.trim().isNotEmpty) {
-        _cachedPartnerTip = partnerTip.trim();
-        await HomeWidget.saveWidgetData("raw_partner_tip", _cachedPartnerTip);
-      } else if (_cachedPartnerTip.isEmpty) {
-        final saved = await HomeWidget.getWidgetData("raw_partner_tip");
-        _cachedPartnerTip = saved?.toString() ?? "";
+      // 全量覆盖搭档语录缓存（以 partnerTips 或 settings.partnerTips 为唯一真源，删除/清空也会立刻生效）
+      final effectivePartnerTips = partnerTips ?? settings.partnerTips;
+      _cachedPartnerTips = effectivePartnerTips
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      await HomeWidget.saveWidgetData(
+        "raw_partner_tips_json",
+        jsonEncode(_cachedPartnerTips),
+      );
+
+      // 构建双方语录轮播池（纪念日 + 搭档自定义语录 + 本人自定义语录，去重）
+      final pool = <String>[];
+      void addUnique(String raw) {
+        final resolved = AppSettings.resolveTipText(raw).trim();
+        if (resolved.isNotEmpty && !pool.contains(resolved)) {
+          pool.add(resolved);
+        }
       }
 
-      String rawTip = _cachedPartnerTip;
-      if (rawTip.isEmpty && settings.customTips.isNotEmpty) {
-        rawTip = settings.customTips.first.trim();
+      if (settings.enableMilestone && settings.milestoneDate != null) {
+        addUnique("${settings.milestoneTitle} · 第 ${settings.milestoneDays} 天");
       }
-      final displayTip = rawTip.isNotEmpty
-          ? AppSettings.resolveTipText(rawTip)
-          : (hasPartner
-          ? "今天也要和 $partnerName 一起保持节奏 ✨"
-          : "前往设置绑定搭档，解锁双人同步贴士");
+      for (final t in _cachedPartnerTips) {
+        addUnique(t);
+      }
+      for (final t in settings.customTips) {
+        addUnique(t);
+      }
+
+      if (pool.isEmpty) {
+        pool.add(
+          hasPartner
+              ? "今天也要和 $partnerName 一起保持节奏 ✨"
+              : "在设置中添加自定义语录即可循环展示",
+        );
+      }
+
+      final displayTip = pool.first;
 
       await Future.wait([
         HomeWidget.saveWidgetData(
@@ -295,13 +310,10 @@ class DesktopWidgetService {
           hasPartner ? "与 $partnerName 的空间" : "Aegis 个人空间",
         ),
         HomeWidget.saveWidgetData(
-          "relation_badge",
-          hasPartner ? _resolveRelationBadge(auth.relationType) : "单人模式",
-        ),
-        HomeWidget.saveWidgetData(
           "partner_online",
           hasPartner && isPartnerOnline,
         ),
+        HomeWidget.saveWidgetData("tips_pool_json", jsonEncode(pool)),
         HomeWidget.saveWidgetData("partner_tip", displayTip),
         HomeWidget.saveWidgetData("next_todo_id", nextTodoId),
         HomeWidget.saveWidgetData("next_todo_title", nextTodoTitle),
@@ -312,7 +324,6 @@ class DesktopWidgetService {
             "partner_progress_text", hasPartner ? "$pDone/$pTotal" : "-/-"),
         HomeWidget.saveWidgetData(
             "partner_progress_percent", hasPartner ? pPercent : 0),
-        HomeWidget.saveWidgetData("refresh_btn_text", "↻"),
         HomeWidget.saveWidgetData(
           "nudge_btn_text",
           hasPartner ? relTheme.buttonLabel : "未配对",

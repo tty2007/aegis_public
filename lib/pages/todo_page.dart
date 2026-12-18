@@ -13,6 +13,7 @@ import '../widgets/glass_card.dart';
 import '../widgets/vivid_progress_ring.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
+import '../services/desktop_widget_service.dart';
 
 typedef TodoItem = Map<String, dynamic>;
 
@@ -354,6 +355,17 @@ class _TodoPageState extends State<TodoPage> {
     _listScrollCtrl.dispose();
     _inputCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncDesktopWidget() {
+    final effectiveMine = _effectiveMyRows
+        .where((r) => !_deletingIds.contains(r["id"]))
+        .toList();
+    unawaited(DesktopWidgetService.syncState(
+      myRows: effectiveMine,
+      partnerRows: widget.partnerRows,
+      settings: widget.settings,
+    ));
   }
 
   bool _isToggleLocked(int id) {
@@ -717,6 +729,7 @@ class _TodoPageState extends State<TodoPage> {
         row["deadline"] = newDlTs;
       }
     });
+    _syncDesktopWidget();
 
     final targetId = id.isNegative ? (row["_realId"] as int?) : id;
     if (targetId == null) return;
@@ -737,6 +750,7 @@ class _TodoPageState extends State<TodoPage> {
           _optimisticEdits.remove(id);
         }
       });
+      _syncDesktopWidget();
       showGoldenToast(context, "修改同步失败", "网络波动，未能保存修改");
     }
   }
@@ -766,6 +780,7 @@ class _TodoPageState extends State<TodoPage> {
       _selectedDdl = null;
       _optimisticAdded.add(tempRow);
     });
+    _syncDesktopWidget();
 
     try {
       final created = await widget.cloud.addTodo(
@@ -810,6 +825,7 @@ class _TodoPageState extends State<TodoPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticAdded.removeWhere((e) => e["id"] == tempId));
+      _syncDesktopWidget();
       showGoldenToast(context, "同步失败", "网络波动，未能保存「$title」");
     }
   }
@@ -840,6 +856,7 @@ class _TodoPageState extends State<TodoPage> {
     setState(() {
       _optimisticDone[id] = newState;
     });
+    _syncDesktopWidget();
 
     if (newState) {
       unawaited(widget.settings.incrementTodoDone());
@@ -872,6 +889,7 @@ class _TodoPageState extends State<TodoPage> {
         setState(() {
           _optimisticDone.remove(targetId);
         });
+        _syncDesktopWidget();
         showGoldenToast(context, "状态同步失败", "请检查网络连接后重试");
       }
     }
@@ -941,6 +959,7 @@ class _TodoPageState extends State<TodoPage> {
       _deletingIds.add(id);
       _customOrderIds.remove(id);
     });
+    _syncDesktopWidget();
     unawaited(_saveCustomOrder());
 
     Timer(const Duration(milliseconds: 320), () {
@@ -963,6 +982,7 @@ class _TodoPageState extends State<TodoPage> {
         _deletingIds.remove(id);
         _optimisticDeleted.remove(id);
       });
+      _syncDesktopWidget();
       showGoldenToast(context, "删除失败", "网络波动，该条待办已恢复");
     }
   }

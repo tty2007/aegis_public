@@ -9,12 +9,15 @@ class AppConstants {
   static const String supabaseUrl = EnvConfig.supabaseUrl;
   static const String supabaseAnonKey = EnvConfig.supabaseAnonKey;
 
+  /// 功能开关：是否启用右下角语音备忘录悬浮球
+  static const bool enableVoiceMemo = false;
+
   /// 版本更新记录（发版脚本会自动将新版本插入到锚点下方）
   static const List changelogHistory = [
     // [AUTO_CHANGELOG_ANCHOR]
     {
       "version": "1.0.0-beta.2",
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "notes": "优化了一些问题",
     },
   ];

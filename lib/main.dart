@@ -28,6 +28,7 @@ import 'pages/setting_page.dart';
 import 'core/space_relation_theme.dart';
 import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
+import 'services/realtime_sync_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -173,7 +174,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   StreamSubscription<Uri?>? _widgetClickSub;
 
   Offset? _voiceFabOffset;
-  bool _isDraggingVoiceFab = false;
+
   String _voiceStatusTip = "";
   bool _voiceIsRecording = false;
   bool _voiceCancelOnRelease = false;
@@ -291,13 +292,14 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                               fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         const Spacer(),
-                        Text(
-                          "也可长按右下角麦克风语音录入",
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: isDark ? Colors.white54 : Colors.black45,
+                        if (AppConstants.enableVoiceMemo)
+                          Text(
+                            "也可长按右下角麦克风语音录入",
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isDark ? Colors.white54 : Colors.black45,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -458,7 +460,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                           ],
                         ),
                       ),
-                      if (_auth.hasPartner) ...[
+                      if (AppConstants.enableVoiceMemo && _auth.hasPartner) ...[
                         const SizedBox(width: 4),
                         PartnerNudgeButton(
                           myRole: "tong",
@@ -622,12 +624,32 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   final Map<int, bool> _lastPartnerDoneMap = {};
   final Map<int, String> _lastPartnerScheduleSigMap = {};
   double _lastPartnerNudgeTs = 0.0;
+  double _lastPartnerHeartbeatTs = 0.0;
   bool _partnerInit = false;
+  bool _pendingRealtimePull = false;
+
+  void _startRealtimeSync() {
+    RealtimeSyncService.instance.start(
+      onRemoteChange: () async {
+        if (_activePullFuture != null) {
+          _pendingRealtimePull = true;
+          await _activePullFuture;
+          if (_pendingRealtimePull && mounted) {
+            _pendingRealtimePull = false;
+            await _pullCloudData(forceFull: !_hasCompletedFullSync);
+          }
+          return;
+        }
+        await _pullCloudData(forceFull: !_hasCompletedFullSync);
+      },
+    );
+  }
 
   void _startSyncTimer() {
     _syncTimer?.cancel();
+    // 接入 Realtime 秒级推送后，定时轮询降为 15 秒一次作为断线兜底，更省电
     _syncTimer = Timer.periodic(
-      const Duration(milliseconds: 2500),
+      const Duration(seconds: 15),
           (_) => _pullCloudData(),
     );
   }
@@ -638,10 +660,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.onSyncCustomTips = (tips) => _cloud.syncCustomTips(tips);
-    if (widget.settings.customTips.isNotEmpty) {
-      unawaited(
-          _cloud.syncCustomTips(widget.settings.customTips).catchError((_) {}));
-    }
+
     _loadLocalCache();
     unawaited(_resumeAndSync());
     unawaited(_loadVoiceFabOffset());
@@ -653,10 +672,11 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     _widgetClickSub = HomeWidget.widgetClicked.listen(_handleWidgetUri);
   }
 
-  /// 切回前台时先确保 Session 有效，再发送心跳与全量拉取
+  /// 切回前台时先确保 Session 有效，再启动实时监听、发送心跳与全量拉取
   Future<void> _resumeAndSync() async {
     final valid = await SessionKeeper.instance.ensureValidSession();
     if (!valid || !mounted) return;
+    _startRealtimeSync();
     _reportPresenceHeartbeat(force: true);
     await _pullCloudData(forceFull: true);
   }
@@ -713,6 +733,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     _widgetClickSub?.cancel();
     widget.settings.onSyncCustomTips = null;
     _syncTimer?.cancel();
+    RealtimeSyncService.instance.stop();
     super.dispose();
   }
 
@@ -745,6 +766,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     if (!_auth.isLoggedIn) return;
     final valid = await SessionKeeper.instance.ensureValidSession();
     if (!valid) return;
+    RealtimeSyncService.instance.updateAuthToken(_auth.accessToken);
 
     _reportPresenceHeartbeat();
     try {
@@ -801,28 +823,36 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士信号行
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
-      String latestPartnerTip = "";
+      List<String>? latestPartnerTipList;
       double latestPartnerTipTs = 0.0;
 
       for (final r in fetchedRows) {
         if (r["owner"] == "ning" && _isSignalRow(r)) {
-          if (_isHeartbeatRow(r)) continue;
-          final title = (r["title"] ?? "").toString();
           final ts = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
+          if (_isHeartbeatRow(r)) {
+            if (ts > _lastPartnerHeartbeatTs) {
+              _lastPartnerHeartbeatTs = ts;
+            }
+            continue;
+          }
+          final title = (r["title"] ?? "").toString();
 
           if (title == "__AEGIS_TIP_SYNC__") {
-            if (ts > latestPartnerTipTs) {
+            if (ts >= latestPartnerTipTs) {
               latestPartnerTipTs = ts;
               final rawNote = (r["note"] ?? "").toString().trim();
               if (rawNote.startsWith("[")) {
                 try {
                   final list = jsonDecode(rawNote) as List<dynamic>;
-                  if (list.isNotEmpty) {
-                    latestPartnerTip = list.last.toString().trim();
-                  }
-                } catch (_) {}
+                  latestPartnerTipList = list
+                      .map((e) => e.toString().trim())
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                } catch (_) {
+                  latestPartnerTipList = [];
+                }
               } else {
-                latestPartnerTip = rawNote;
+                latestPartnerTipList = rawNote.isEmpty ? [] : [rawNote];
               }
             }
             continue;
@@ -838,27 +868,31 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       }
 
-      // 1A. 搭档更新了自定义贴士：未读时临时展开顶部看板 + 写入收件箱 + 弹出收到横幅
-      if (latestPartnerTip.isNotEmpty &&
-          widget.settings
-              .receivePartnerTip(latestPartnerTip, latestPartnerTipTs)) {
-        if (_collapseHeader && mounted) {
-          setState(() => _collapseHeader = false);
-        }
-        final resolvedTip = AppSettings.resolveTipText(latestPartnerTip);
-        final tipToastTitle = "$partnerName写了新贴士";
-        unawaited(InboxService.instance.addMessage(
-          type: InboxType.tip,
-          title: tipToastTitle,
-          body: resolvedTip,
-        ));
-        if (mounted) {
-          showGoldenToast(
-            context,
-            tipToastTitle,
-            resolvedTip,
-            direction: ToastDirection.received,
-          );
+      // 1A. 搭档更新了自定义贴士：全量覆盖本地 partnerTips（包含清空为 []）
+      if (latestPartnerTipList != null) {
+        final hasNewTip = widget.settings.replacePartnerTips(
+          latestPartnerTipList,
+          latestPartnerTipTs,
+        );
+        if (hasNewTip && latestPartnerTipList.isNotEmpty) {
+          if (_collapseHeader && mounted) {
+            setState(() => _collapseHeader = false);
+          }
+          final resolvedTip = AppSettings.resolveTipText(latestPartnerTipList.last);
+          final tipToastTitle = "$partnerName写了新贴士";
+          unawaited(InboxService.instance.addMessage(
+            type: InboxType.tip,
+            title: tipToastTitle,
+            body: resolvedTip,
+          ));
+          if (mounted) {
+            showGoldenToast(
+              context,
+              tipToastTitle,
+              resolvedTip,
+              direction: ToastDirection.received,
+            );
+          }
         }
       }
 
@@ -1049,12 +1083,19 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         });
       }
 
+      final nowUnixSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      final isPartnerOnline = _auth.hasPartner &&
+          _lastPartnerHeartbeatTs > 0 &&
+          (nowUnixSec - _lastPartnerHeartbeatTs) <= 150.0;
+
       unawaited(DesktopWidgetService.syncState(
         myRows: mine,
         partnerRows: partner,
         settings: widget.settings,
-        partnerTip: latestPartnerTip,
-        isPartnerOnline: true,
+        partnerTip: widget.settings.partnerTips.isNotEmpty
+            ? widget.settings.partnerTips.last
+            : "",
+        isPartnerOnline: isPartnerOnline,
       ));
 
       if (!isDndNow) {
@@ -1174,81 +1215,208 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             )
                 : navBar,
           ),
-          Builder(
-            builder: (context) {
-              const double fabSize = 52.0;
-              const double edgeMargin = 16.0;
-              final size = MediaQuery.sizeOf(context);
-              final padding = MediaQuery.paddingOf(context);
-
-              final topSafe = padding.top + 60.0;
-              final bottomSafe = padding.bottom + 84.0;
-
-              final maxX = (size.width - fabSize - edgeMargin)
-                  .clamp(edgeMargin, double.infinity);
-              final maxY = (size.height - fabSize - bottomSafe)
-                  .clamp(topSafe, double.infinity);
-
-              final currentOffset = _voiceFabOffset ?? Offset(maxX, maxY);
-              final clampedX = currentOffset.dx.clamp(edgeMargin, maxX);
-              final clampedY = currentOffset.dy.clamp(topSafe, maxY);
-              final isOnLeftSide = clampedX < size.width * 0.45;
-              final showBubbleBelow = clampedY < topSafe + 64.0;
-
-              return Stack(
-                children: [
-                  if (_voiceStatusTip.isNotEmpty)
-                    Positioned(
-                      left: isOnLeftSide ? edgeMargin : null,
-                      right: isOnLeftSide ? null : edgeMargin,
-                      top: showBubbleBelow ? (clampedY + fabSize + 10.0) : null,
-                      bottom: showBubbleBelow
-                          ? null
-                          : (size.height - clampedY + 10.0),
-                      child: VoiceStatusBubble(
-                        text: _voiceStatusTip,
-                        isRecording: _voiceIsRecording,
-                        cancelOnRelease: _voiceCancelOnRelease,
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: _auth,
+              builder: (context, _) => _DraggableEdgeFab(
+                initialOffset: _voiceFabOffset,
+                fabSize: AppConstants.enableVoiceMemo ? 52.0 : 64.0,
+                visible: AppConstants.enableVoiceMemo || _auth.hasPartner,
+                onPositionSaved: (offset) {
+                  _voiceFabOffset = offset;
+                  unawaited(_saveVoiceFabOffset(offset));
+                },
+                overlayBuilder: (context, clampedX, clampedY, fabSize, maxX,
+                    size, topSafe) {
+                  if (!AppConstants.enableVoiceMemo ||
+                      _voiceStatusTip.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final isOnLeftSide = clampedX < size.width * 0.45;
+                  final showBubbleBelow = clampedY < topSafe + 64.0;
+                  return Positioned(
+                    left: isOnLeftSide ? 16.0 : null,
+                    right: isOnLeftSide ? null : 16.0,
+                    top: showBubbleBelow ? (clampedY + fabSize + 10.0) : null,
+                    bottom: showBubbleBelow
+                        ? null
+                        : (size.height - clampedY + 10.0),
+                    child: VoiceStatusBubble(
+                      text: _voiceStatusTip,
+                      isRecording: _voiceIsRecording,
+                      cancelOnRelease: _voiceCancelOnRelease,
+                    ),
+                  );
+                },
+                childBuilder: (onDragUpdate, onDragEnd) {
+                  if (AppConstants.enableVoiceMemo) {
+                    return _buildVoiceFab(
+                      onDragUpdate: onDragUpdate,
+                      onDragEnd: onDragEnd,
+                    );
+                  }
+                  return Center(
+                    child: Transform.scale(
+                      scale: 1.35,
+                      child: PartnerNudgeButton(
+                        myRole: "tong",
+                        onSendNudge: () async {
+                          final valid = await SessionKeeper.instance
+                              .ensureValidSession();
+                          if (!valid) {
+                            if (mounted) {
+                              showGoldenToast(
+                                context,
+                                "登录状态已过期",
+                                "请重新登录后再发送轻敲",
+                              );
+                            }
+                            throw StateError("session_expired");
+                          }
+                          await _cloud.sendNudge("tong");
+                        },
                       ),
                     ),
-                  AnimatedPositioned(
-                    duration: _isDraggingVoiceFab
-                        ? Duration.zero
-                        : const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    left: clampedX,
-                    top: clampedY,
-                    width: fabSize,
-                    height: fabSize,
-                    child: _buildVoiceFab(
-                      onDragUpdate: (delta) {
-                        setState(() {
-                          _isDraggingVoiceFab = true;
-                          _voiceFabOffset = Offset(
-                            (clampedX + delta.dx).clamp(edgeMargin, maxX),
-                            (clampedY + delta.dy).clamp(topSafe, maxY),
-                          );
-                        });
-                      },
-                      onDragEnd: () {
-                        final snapX = clampedX < (size.width - fabSize) / 2
-                            ? edgeMargin
-                            : maxX;
-                        final snapped = Offset(snapX, clampedY);
-                        setState(() {
-                          _isDraggingVoiceFab = false;
-                          _voiceFabOffset = snapped;
-                        });
-                        unawaited(_saveVoiceFabOffset(snapped));
-                      },
-                    ),
-                  ),
-                ],
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DraggableEdgeFab extends StatefulWidget {
+  final Offset? initialOffset;
+  final double fabSize;
+  final bool visible;
+  final ValueChanged<Offset> onPositionSaved;
+  final Widget Function(
+      BuildContext context,
+      double clampedX,
+      double clampedY,
+      double fabSize,
+      double maxX,
+      Size size,
+      double topSafe,
+      )? overlayBuilder;
+  final Widget Function(
+      void Function(Offset delta) onDragUpdate,
+      VoidCallback onDragEnd,
+      ) childBuilder;
+
+  const _DraggableEdgeFab({
+    required this.initialOffset,
+    required this.fabSize,
+    required this.visible,
+    required this.onPositionSaved,
+    required this.childBuilder,
+    this.overlayBuilder,
+  });
+
+  @override
+  State<_DraggableEdgeFab> createState() => _DraggableEdgeFabState();
+}
+
+class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
+  static const double _edgeMargin = 16.0;
+  Offset? _offset;
+  bool _isDragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _offset = widget.initialOffset;
+  }
+
+  @override
+  void didUpdateWidget(covariant _DraggableEdgeFab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_isDragging &&
+        widget.initialOffset != oldWidget.initialOffset &&
+        widget.initialOffset != null) {
+      _offset = widget.initialOffset;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible) return const SizedBox.shrink();
+
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final fabSize = widget.fabSize;
+
+    final topSafe = padding.top + 60.0;
+    final bottomSafe = padding.bottom + 84.0;
+    final maxX = (size.width - fabSize - _edgeMargin)
+        .clamp(_edgeMargin, double.infinity);
+    final maxY =
+    (size.height - fabSize - bottomSafe).clamp(topSafe, double.infinity);
+
+    final current = _offset ?? Offset(maxX, maxY);
+    final clampedX = current.dx.clamp(_edgeMargin, maxX);
+    final clampedY = current.dy.clamp(topSafe, maxY);
+
+    void onDragUpdate(Offset delta) {
+      final base = _offset ?? Offset(clampedX, clampedY);
+      setState(() {
+        _isDragging = true;
+        _offset = Offset(
+          (base.dx + delta.dx).clamp(_edgeMargin, maxX),
+          (base.dy + delta.dy).clamp(topSafe, maxY),
+        );
+      });
+    }
+
+    void onDragEnd() {
+      final base = _offset ?? Offset(clampedX, clampedY);
+      final snapX = base.dx < (size.width - fabSize) / 2 ? _edgeMargin : maxX;
+      final snapped = Offset(
+        snapX,
+        base.dy.clamp(topSafe, maxY),
+      );
+      setState(() {
+        _isDragging = false;
+        _offset = snapped;
+      });
+      widget.onPositionSaved(snapped);
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (widget.overlayBuilder != null)
+          widget.overlayBuilder!(
+            context,
+            clampedX,
+            clampedY,
+            fabSize,
+            maxX,
+            size,
+            topSafe,
+          ),
+        AnimatedPositioned(
+          duration:
+          _isDragging ? Duration.zero : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          left: clampedX,
+          top: clampedY,
+          width: fabSize,
+          height: fabSize,
+          child: RepaintBoundary(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanUpdate: (d) => onDragUpdate(d.delta),
+              onPanEnd: (_) => onDragEnd(),
+              onPanCancel: onDragEnd,
+              child: widget.childBuilder(onDragUpdate, onDragEnd),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

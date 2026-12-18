@@ -28,19 +28,27 @@ class _TipsBannerState extends State<TipsBanner>
     fontWeight: FontWeight.w500,
   );
 
-  /// 读取用户自定义贴士（自动解析其中的日期天数标记）
+  /// 合并纪念日 + 搭档贴士 + 本人自定义贴士（只读合并、自动解析天数并去重）
   List<String> _getUserTips() {
     final s = widget.settings;
     if (s == null) return const [];
     final list = <String>[];
-    if (s.enableMilestone && s.milestoneDate != null) {
-      list.add("${s.milestoneTitle} · 第 ${s.milestoneDays} 天");
-    }
-    for (final tip in s.customTips) {
-      final clean = AppSettings.resolveTipText(tip).trim();
-      if (clean.isNotEmpty) {
+
+    void addUnique(String raw) {
+      final clean = AppSettings.resolveTipText(raw).trim();
+      if (clean.isNotEmpty && !list.contains(clean)) {
         list.add(clean);
       }
+    }
+
+    if (s.enableMilestone && s.milestoneDate != null) {
+      addUnique("${s.milestoneTitle} · 第 ${s.milestoneDays} 天");
+    }
+    for (final tip in s.partnerTips) {
+      addUnique(tip);
+    }
+    for (final tip in s.customTips) {
+      addUnique(tip);
     }
     return list;
   }
@@ -105,6 +113,7 @@ class _TipsBannerState extends State<TipsBanner>
         _currentIndex = _currentIndex % tips.length;
       } else {
         _currentIndex = 0;
+        _lastText = "";
       }
     });
     if (_shouldShow) {
@@ -210,6 +219,8 @@ class _TipsBannerState extends State<TipsBanner>
       final tips = _getUserTips();
       if (tips.isNotEmpty) {
         _lastText = tips[_currentIndex % tips.length];
+      } else {
+        _lastText = "";
       }
     }
 

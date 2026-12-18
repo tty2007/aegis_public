@@ -24,6 +24,8 @@ class _TipsConfigSheet extends StatefulWidget {
 
 class _TipsConfigSheetState extends State<_TipsConfigSheet> {
   late final TextEditingController _titleCtrl;
+  bool _isBatchSelecting = false;
+  final Set<int> _selectedIndices = {};
 
   @override
   void initState() {
@@ -79,6 +81,109 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
     } else {
       ctrl.text = "$cur$token";
     }
+  }
+
+  Future<bool> _confirmDeleteTips(List<String> targets) async {
+    if (targets.isEmpty) return false;
+    HapticFeedback.selectionClick();
+
+    final isSingle = targets.length == 1;
+    final preview = isSingle
+        ? "确定删除「${AppSettings.resolveTipText(targets.first)}」吗？"
+        : "确定删除选中的 ${targets.length} 条自定义语录吗？";
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+            SizedBox(width: 8),
+            Text("确认删除"),
+          ],
+        ),
+        content: Text(
+          "$preview\n删除后将同步从搭档设备与桌面小组件中移除。",
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("取消"),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text("删除"),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _handleDeleteSingleTip(int index) async {
+    final tips = widget.settings.customTips;
+    if (index < 0 || index >= tips.length) return;
+    final target = tips[index];
+    final ok = await _confirmDeleteTips([target]);
+    if (!ok) return;
+
+    await widget.settings.removeCustomTip(index);
+    if (mounted) {
+      showGoldenToast(
+        context,
+        "语录已删除",
+        AppSettings.resolveTipText(target),
+      );
+    }
+  }
+
+  Future<void> _handleBatchDelete() async {
+    final tips = widget.settings.customTips;
+    final validIndices = _selectedIndices
+        .where((i) => i >= 0 && i < tips.length)
+        .toList()
+      ..sort();
+    if (validIndices.isEmpty) return;
+
+    final targets = validIndices.map((i) => tips[i]).toList();
+    final ok = await _confirmDeleteTips(targets);
+    if (!ok) return;
+
+    await widget.settings.removeCustomTips(validIndices);
+    if (!mounted) return;
+    setState(() {
+      _selectedIndices.clear();
+      _isBatchSelecting = false;
+    });
+    showGoldenToast(
+      context,
+      "批量删除成功",
+      "已移除 ${targets.length} 条自定义语录",
+    );
+  }
+
+  void _exitBatchMode() {
+    setState(() {
+      _selectedIndices.clear();
+      _isBatchSelecting = false;
+    });
+  }
+
+  void _toggleSelectAll(int total) {
+    setState(() {
+      if (_selectedIndices.length == total) {
+        _selectedIndices.clear();
+      } else {
+        _selectedIndices
+          ..clear()
+          ..addAll(List.generate(total, (i) => i));
+      }
+    });
   }
 
   Future<void> _showTipEditorDialog({int? editIndex}) async {
@@ -165,6 +270,14 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
       listenable: widget.settings,
       builder: (context, _) {
         final s = widget.settings;
+        final tips = s.customTips;
+
+        // 防止外部变更导致多选索引越界
+        _selectedIndices.removeWhere((i) => i < 0 || i >= tips.length);
+        if (tips.isEmpty && _isBatchSelecting) {
+          _isBatchSelecting = false;
+        }
+
         return Container(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.86,
@@ -278,7 +391,7 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                     ),
                     const SizedBox(height: 14),
 
-                    // 2. 用户自定义语录管理
+                    // 2. 用户自定义语录管理（支持批量选择与删除确认）
                     Material(
                       color: cardBg,
                       borderRadius: BorderRadius.circular(14),
@@ -290,24 +403,110 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                           children: [
                             Row(
                               children: [
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    "我的自定义语录",
-                                    style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w600),
+                                    _isBatchSelecting
+                                        ? "已选 ${_selectedIndices.length}/${tips.length} 条"
+                                        : "我的自定义语录",
+                                    style: const TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-                                TextButton.icon(
-                                  onPressed: () => _showTipEditorDialog(),
-                                  icon: Icon(Icons.add_rounded,
-                                      size: 18, color: accent),
-                                  label: Text("新增一条",
-                                      style: TextStyle(color: accent)),
-                                ),
+                                if (!_isBatchSelecting) ...[
+                                  if (tips.isNotEmpty)
+                                    TextButton.icon(
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() {
+                                          _isBatchSelecting = true;
+                                          _selectedIndices.clear();
+                                        });
+                                      },
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.checklist_rounded,
+                                        size: 17,
+                                        color: Colors.redAccent,
+                                      ),
+                                      label: const Text(
+                                        "批量删除",
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Colors.redAccent,
+                                        ),
+                                      ),
+                                    ),
+                                  TextButton.icon(
+                                    onPressed: () => _showTipEditorDialog(),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                    ),
+                                    icon: Icon(Icons.add_rounded,
+                                        size: 18, color: accent),
+                                    label: Text(
+                                      "新增一条",
+                                      style: TextStyle(
+                                          fontSize: 12.5, color: accent),
+                                    ),
+                                  ),
+                                ] else ...[
+                                  TextButton(
+                                    onPressed: () =>
+                                        _toggleSelectAll(tips.length),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                    ),
+                                    child: Text(
+                                      _selectedIndices.length == tips.length
+                                          ? "取消全选"
+                                          : "全选",
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _selectedIndices.isEmpty
+                                        ? null
+                                        : _handleBatchDelete,
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                      foregroundColor: Colors.redAccent,
+                                    ),
+                                    child: const Text(
+                                      "删除",
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _exitBatchMode,
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8),
+                                    ),
+                                    child: const Text(
+                                      "完成",
+                                      style: TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
-                            if (s.customTips.isEmpty)
+                            if (tips.isEmpty)
                               const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 8),
                                 child: Text(
@@ -317,27 +516,68 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                                 ),
                               )
                             else
-                              ...List.generate(s.customTips.length, (i) {
+                              ...List.generate(tips.length, (i) {
+                                final isSelected = _selectedIndices.contains(i);
                                 return ListTile(
                                   contentPadding: EdgeInsets.zero,
                                   dense: true,
+                                  leading: _isBatchSelecting
+                                      ? Checkbox(
+                                    value: isSelected,
+                                    visualDensity: VisualDensity.compact,
+                                    onChanged: (v) => setState(() {
+                                      if (v == true) {
+                                        _selectedIndices.add(i);
+                                      } else {
+                                        _selectedIndices.remove(i);
+                                      }
+                                    }),
+                                  )
+                                      : null,
                                   title: Text(
-                                    AppSettings.resolveTipText(s.customTips[i]),
+                                    AppSettings.resolveTipText(tips[i]),
                                     style: const TextStyle(fontSize: 13.5),
                                   ),
-                                  trailing: Row(
+                                  onTap: _isBatchSelecting
+                                      ? () => setState(() {
+                                    if (isSelected) {
+                                      _selectedIndices.remove(i);
+                                    } else {
+                                      _selectedIndices.add(i);
+                                    }
+                                  })
+                                      : null,
+                                  onLongPress: _isBatchSelecting
+                                      ? null
+                                      : () {
+                                    HapticFeedback.mediumImpact();
+                                    setState(() {
+                                      _isBatchSelecting = true;
+                                      _selectedIndices
+                                        ..clear()
+                                        ..add(i);
+                                    });
+                                  },
+                                  trailing: _isBatchSelecting
+                                      ? null
+                                      : Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       IconButton(
-                                        icon: const Icon(Icons.edit_outlined,
+                                        icon: const Icon(
+                                            Icons.edit_outlined,
                                             size: 18),
                                         onPressed: () =>
-                                            _showTipEditorDialog(editIndex: i),
+                                            _showTipEditorDialog(
+                                                editIndex: i),
                                       ),
                                       IconButton(
-                                        icon: const Icon(Icons.delete_outline,
-                                            size: 18, color: Colors.redAccent),
-                                        onPressed: () => s.removeCustomTip(i),
+                                        icon: const Icon(
+                                            Icons.delete_outline,
+                                            size: 18,
+                                            color: Colors.redAccent),
+                                        onPressed: () =>
+                                            _handleDeleteSingleTip(i),
                                       ),
                                     ],
                                   ),
