@@ -29,6 +29,7 @@ import 'core/space_relation_theme.dart';
 import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
 import 'services/realtime_sync_service.dart';
+import 'widgets/status_picker_sheet.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -215,6 +216,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         src == "nudge" ||
         src == "deleted" ||
         title == "__AEGIS_TIP_SYNC__" ||
+        title == "__AEGIS_STATUS_SYNC__" ||
         title == "__AEGIS_NUDGE__" ||
         title == "__AEGIS_LOVE_NUDGE__" ||
         title == "__AEGIS_SNAP_REQ__" ||
@@ -660,6 +662,28 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.onSyncCustomTips = (tips) => _cloud.syncCustomTips(tips);
+    widget.settings.onSyncMyStatus = (status) async {
+      debugPrint(
+        "[StatusSync] callback triggered: code=${status?.code}, loggedIn=${_auth.isLoggedIn}, spaceId=${_auth.spaceId}, userId=${_auth.userId}",
+      );
+      try {
+        final valid = await SessionKeeper.instance.ensureValidSession();
+        if (!valid) {
+          debugPrint("[StatusSync] session expired, skip upload");
+          if (mounted) {
+            showGoldenToast(context, "状态同步失败", "登录状态已过期，请重新登录");
+          }
+          return;
+        }
+        await _cloud.syncMyStatus(status);
+        debugPrint("[StatusSync] uploaded ok: ${status?.toJson()}");
+      } catch (e) {
+        debugPrint("[StatusSync] upload failed: $e");
+        if (mounted) {
+          showGoldenToast(context, "状态同步失败", "$e");
+        }
+      }
+    };
 
     _loadLocalCache();
     unawaited(_resumeAndSync());
@@ -732,6 +756,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _widgetClickSub?.cancel();
     widget.settings.onSyncCustomTips = null;
+    widget.settings.onSyncMyStatus = null;
     _syncTimer?.cancel();
     RealtimeSyncService.instance.stop();
     super.dispose();
@@ -820,7 +845,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       final myDisplayName = _auth.nickname ?? "你";
       final isDndNow = widget.settings.isInDndPeriod;
 
-      // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士信号行
+      // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士 / 个人状态信号行
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
       List<String>? latestPartnerTipList;
@@ -858,6 +883,24 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             continue;
           }
 
+          // 静默同步搭档个人状态（不弹通知、不进收件箱）
+          if (title == "__AEGIS_STATUS_SYNC__") {
+            final rawNote = (r["note"] ?? "").toString().trim();
+            debugPrint(
+              "[StatusSync] received from partner: ts=$ts note=$rawNote",
+            );
+            UserStatus? remoteStatus;
+            if (rawNote.isNotEmpty) {
+              try {
+                remoteStatus = UserStatus.fromJson(jsonDecode(rawNote));
+              } catch (e) {
+                debugPrint("[StatusSync] parse error: $e");
+              }
+            }
+            widget.settings.replacePartnerStatus(remoteStatus, ts);
+            continue;
+          }
+
           if (title == "__AEGIS_SNAP_REQ__" || title == "__AEGIS_SNAP_RES__") {
             continue;
           }
@@ -878,7 +921,8 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           if (_collapseHeader && mounted) {
             setState(() => _collapseHeader = false);
           }
-          final resolvedTip = AppSettings.resolveTipText(latestPartnerTipList.last);
+          final resolvedTip =
+          AppSettings.resolveTipText(latestPartnerTipList.last);
           final tipToastTitle = "$partnerName写了新贴士";
           unawaited(InboxService.instance.addMessage(
             type: InboxType.tip,
@@ -913,7 +957,9 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             : relTheme.formatReceiveBody(partnerName);
 
         if (!isDndNow) {
-          unawaited(HapticEngine.instance.heartbeatNudge());
+          if (widget.settings.nudgeHapticEnabled) {
+            unawaited(HapticEngine.instance.heartbeatNudge());
+          }
           unawaited(NotificationService.instance.notifyPartnerNudge(partnerName));
         }
 
@@ -1217,11 +1263,13 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           ),
           Positioned.fill(
             child: ListenableBuilder(
-              listenable: _auth,
+              listenable: Listenable.merge([_auth, widget.settings]),
               builder: (context, _) => _DraggableEdgeFab(
+                settings: widget.settings,
                 initialOffset: _voiceFabOffset,
                 fabSize: AppConstants.enableVoiceMemo ? 52.0 : 64.0,
-                visible: AppConstants.enableVoiceMemo || _auth.hasPartner,
+                visible: AppConstants.enableVoiceMemo ||
+                    (_auth.hasPartner && widget.settings.showNudgeFab),
                 onPositionSaved: (offset) {
                   _voiceFabOffset = offset;
                   unawaited(_saveVoiceFabOffset(offset));
@@ -1289,6 +1337,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
 }
 
 class _DraggableEdgeFab extends StatefulWidget {
+  final AppSettings settings;
   final Offset? initialOffset;
   final double fabSize;
   final bool visible;
@@ -1308,6 +1357,7 @@ class _DraggableEdgeFab extends StatefulWidget {
       ) childBuilder;
 
   const _DraggableEdgeFab({
+    required this.settings,
     required this.initialOffset,
     required this.fabSize,
     required this.visible,
@@ -1359,6 +1409,7 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
     final current = _offset ?? Offset(maxX, maxY);
     final clampedX = current.dx.clamp(_edgeMargin, maxX);
     final clampedY = current.dy.clamp(topSafe, maxY);
+    final expandRight = clampedX < (size.width - fabSize) / 2;
 
     void onDragUpdate(Offset delta) {
       final base = _offset ?? Offset(clampedX, clampedY);
@@ -1398,24 +1449,167 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
             size,
             topSafe,
           ),
-        AnimatedPositioned(
-          duration:
-          _isDragging ? Duration.zero : const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          left: clampedX,
-          top: clampedY,
-          width: fabSize,
-          height: fabSize,
-          child: RepaintBoundary(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanUpdate: (d) => onDragUpdate(d.delta),
-              onPanEnd: (_) => onDragEnd(),
-              onPanCancel: onDragEnd,
-              child: widget.childBuilder(onDragUpdate, onDragEnd),
+        // 一体化「细胞分裂」式按钮 + 搭档状态胶囊（拖动时丝滑收回，圆形边框全程不变形）
+        if (!AppConstants.enableVoiceMemo)
+          AnimatedPositioned(
+            duration: _isDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            left: expandRight ? clampedX : null,
+            right: expandRight ? null : (size.width - clampedX - fabSize),
+            top: clampedY,
+            height: fabSize,
+            child: ListenableBuilder(
+              listenable: widget.settings,
+              builder: (context, _) {
+                final st = widget.settings.partnerStatus;
+                final show = widget.settings.showPartnerStatusPill &&
+                    st != null &&
+                    !_isDragging;
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+
+                final pillBg = isDark
+                    ? const Color(0xFF3B1D2A).withValues(alpha: 0.94)
+                    : const Color(0xFFFFF0F3);
+                final pillBorder = isDark
+                    ? const Color(0xFFF472B6).withValues(alpha: 0.48)
+                    : const Color(0xFFF9A8B8);
+
+                // 锁定按钮本体为严格正圆，任何帧下都不参与缩放或拉伸
+                final fabWidget = SizedBox(
+                  width: fabSize,
+                  height: fabSize,
+                  child: RepaintBoundary(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onPanUpdate: (d) => onDragUpdate(d.delta),
+                      onPanEnd: (_) => onDragEnd(),
+                      onPanCancel: onDragEnd,
+                      child: widget.childBuilder(onDragUpdate, onDragEnd),
+                    ),
+                  ),
+                );
+
+                // 仅显示 emoji + 默认状态名；有自定义文案时末尾加小圆点，点击弹出完整卡片
+                final statusPart = ClipRect(
+                  child: AnimatedSize(
+                    duration: const Duration(milliseconds: 300),
+                    reverseDuration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    alignment: expandRight
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    child: show
+                        ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => showPartnerStatusDetailSheet(
+                        context,
+                        st,
+                        partnerName:
+                        AuthSpaceService.instance.partnerNickname ??
+                            "搭档",
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 132),
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            left: expandRight ? 2 : 16,
+                            right: expandRight ? 16 : 2,
+                          ),
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 180),
+                            opacity: show ? 1.0 : 0.0,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    "${st.emoji} ${st.label}",
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? const Color(0xFFFFE4EC)
+                                          : const Color(0xFF881337),
+                                    ),
+                                  ),
+                                ),
+                                if (st.text.trim().isNotEmpty) ...[
+                                  const SizedBox(width: 5),
+                                  Container(
+                                    width: 5.5,
+                                    height: 5.5,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: isDark
+                                          ? const Color(0xFFF472B6)
+                                          : const Color(0xFFE11D48),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                        : const SizedBox(height: 0, width: 0),
+                  ),
+                );
+
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  height: fabSize,
+                  // 只放底色，不放 border，避免把内部 64×64 的圆往外撑出 2.4px
+                  decoration: BoxDecoration(
+                    color: show ? pillBg : pillBg.withValues(alpha: 0.0),
+                    borderRadius: BorderRadius.circular(fabSize / 2),
+                  ),
+                  // 描边放到 foregroundDecoration，严格贴合外边缘，不占任何布局宽度
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(fabSize / 2),
+                    border: Border.all(
+                      color: show
+                          ? pillBorder
+                          : pillBorder.withValues(alpha: 0.0),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: expandRight
+                        ? [fabWidget, statusPart]
+                        : [statusPart, fabWidget],
+                  ),
+                );
+              },
+            ),
+          )
+        else
+          AnimatedPositioned(
+            duration: _isDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            left: clampedX,
+            top: clampedY,
+            width: fabSize,
+            height: fabSize,
+            child: RepaintBoundary(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onPanUpdate: (d) => onDragUpdate(d.delta),
+                onPanEnd: (_) => onDragEnd(),
+                onPanCancel: onDragEnd,
+                child: widget.childBuilder(onDragUpdate, onDragEnd),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

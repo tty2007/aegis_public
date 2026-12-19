@@ -7,6 +7,7 @@ import '../core/app_settings.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
+import '../widgets/pomodoro_settings_sheet.dart';
 
 class PomodoroPage extends StatefulWidget {
   final AppSettings settings;
@@ -556,8 +557,12 @@ class _PomodoroPageState extends State<PomodoroPage>
                   children: [
                     SpringPressWrapper(
                       child: SciFiButton(
-                        text: _isRunning ? "暂停" : (_isRestPhase ? "开始休息" : "开始专注"),
-                        icon: _isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        text: _isRunning
+                            ? "暂停"
+                            : (_isRestPhase ? "开始休息" : "开始专注"),
+                        icon: _isRunning
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
                         isPrimary: true,
                         onPressed: _toggleStartPause,
                       ),
@@ -577,9 +582,11 @@ class _PomodoroPageState extends State<PomodoroPage>
                         onTap: _enterFullscreenZen,
                         child: Container(
                           height: 38,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding:
+                          const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            color: accent.withValues(alpha: isDark ? 0.16 : 0.10),
+                            color: accent.withValues(
+                                alpha: isDark ? 0.16 : 0.10),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                               color: accent.withValues(alpha: 0.42),
@@ -589,7 +596,8 @@ class _PomodoroPageState extends State<PomodoroPage>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.fullscreen_rounded, size: 18, color: accent),
+                              Icon(Icons.fullscreen_rounded,
+                                  size: 18, color: accent),
                               const SizedBox(width: 4),
                               Text(
                                 "全屏",
@@ -620,7 +628,9 @@ class _PomodoroPageState extends State<PomodoroPage>
                         Icon(
                           Icons.screen_rotation_alt_rounded,
                           size: 13,
-                          color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                          color: (isDark
+                              ? Colors.white
+                              : const Color(0xFF0F172A))
                               .withValues(alpha: 0.42),
                         ),
                         const SizedBox(width: 5),
@@ -628,7 +638,9 @@ class _PomodoroPageState extends State<PomodoroPage>
                           "屏幕朝下扣放桌面自动开始",
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                            color: (isDark
+                                ? Colors.white
+                                : const Color(0xFF0F172A))
                                 .withValues(alpha: 0.45),
                           ),
                         ),
@@ -638,6 +650,24 @@ class _PomodoroPageState extends State<PomodoroPage>
                       : const SizedBox.shrink(),
                 ),
               ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        StaggeredEntrance(
+          index: 2,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              tooltip: "番茄专注设置",
+              onPressed: () =>
+                  showPomodoroSettingsSheet(context, widget.settings),
+              icon: Icon(
+                Icons.tune_rounded,
+                size: 21,
+                color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                    .withValues(alpha: 0.62),
+              ),
             ),
           ),
         ),
@@ -1329,7 +1359,8 @@ class _ChronographDialView extends StatelessWidget {
                   builder: (context, animFontSize, _) {
                     final digitStyle = TextStyle(
                       fontSize: animFontSize,
-                      fontWeight: FontWeight.bold, fontFamily: "sans-serif",
+                      fontWeight: FontWeight.bold,
+                      fontFamily: "sans-serif",
                       height: 1.12,
                       letterSpacing: -0.5,
                       fontFeatures: const [FontFeature.tabularFigures()],

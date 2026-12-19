@@ -24,6 +24,36 @@ class AppSettings extends ChangeNotifier {
   static const String _kPartnerTipsKey = "aegis_partner_tips";
   static const String _kPartnerTipsSyncTsKey = "aegis_partner_tips_sync_ts";
 
+  static const String _kMyStatusKey = "aegis_my_status";
+  static const String _kPartnerStatusKey = "aegis_partner_status";
+  static const String _kPartnerStatusSyncTsKey = "aegis_partner_status_sync_ts";
+
+  static const String _kShowNudgeFabKey = "aegis_show_nudge_fab";
+  static const String _kShowPartnerStatusPillKey =
+      "aegis_show_partner_status_pill";
+  static const String _kNudgeHapticKey = "aegis_nudge_haptic_enabled";
+
+  bool _showNudgeFab = true;
+  bool _showPartnerStatusPill = true;
+  bool _nudgeHapticEnabled = true;
+
+  bool get showNudgeFab => _showNudgeFab;
+  bool get showPartnerStatusPill => _showPartnerStatusPill;
+  bool get nudgeHapticEnabled => _nudgeHapticEnabled;
+
+  UserStatus? _myStatus;
+  UserStatus? _partnerStatus;
+  double lastPartnerStatusSyncTs = 0.0;
+  Future<void> Function(UserStatus? status)? onSyncMyStatus;
+
+  UserStatus? get myStatus =>
+      (_myStatus != null && !_myStatus!.isExpired) ? _myStatus : null;
+
+  UserStatus? get partnerStatus =>
+      (_partnerStatus != null && !_partnerStatus!.isExpired)
+          ? _partnerStatus
+          : null;
+
   /// 对方写的自定义贴士（只读缓存，绝不混入 customTips）
   List<String> partnerTips = [];
   double lastPartnerTipsSyncTs = 0.0;
@@ -128,6 +158,29 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
+
+    final rawMyStatus = _prefs.getString(_kMyStatusKey);
+    if (rawMyStatus != null && rawMyStatus.isNotEmpty) {
+      try {
+        final decoded = UserStatus.fromJson(jsonDecode(rawMyStatus));
+        _myStatus = (decoded != null && !decoded.isExpired) ? decoded : null;
+      } catch (_) {}
+    }
+    final rawPartnerStatus = _prefs.getString(_kPartnerStatusKey);
+    if (rawPartnerStatus != null && rawPartnerStatus.isNotEmpty) {
+      try {
+        final decoded = UserStatus.fromJson(jsonDecode(rawPartnerStatus));
+        _partnerStatus =
+        (decoded != null && !decoded.isExpired) ? decoded : null;
+      } catch (_) {}
+    }
+    lastPartnerStatusSyncTs = _prefs.getDouble(_kPartnerStatusSyncTsKey) ?? 0.0;
+
+    _showNudgeFab = _prefs.getBool(_kShowNudgeFabKey) ?? true;
+    _showPartnerStatusPill =
+        _prefs.getBool(_kShowPartnerStatusPillKey) ?? true;
+    _nudgeHapticEnabled = _prefs.getBool(_kNudgeHapticKey) ?? true;
+
     userRole = _prefs.getString("user_role") ?? "tong";
     isRoleLocked = _prefs.getBool("is_role_locked") ?? false;
     themeMode = _prefs.getString("theme_mode") ?? "auto";
@@ -188,6 +241,25 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  // 轻敲悬浮按钮与状态胶囊个性化设置
+  Future<void> setShowNudgeFab(bool v) async {
+    _showNudgeFab = v;
+    await _prefs.setBool(_kShowNudgeFabKey, v);
+    notifyListeners();
+  }
+
+  Future<void> setShowPartnerStatusPill(bool v) async {
+    _showPartnerStatusPill = v;
+    await _prefs.setBool(_kShowPartnerStatusPillKey, v);
+    notifyListeners();
+  }
+
+  Future<void> setNudgeHapticEnabled(bool v) async {
+    _nudgeHapticEnabled = v;
+    await _prefs.setBool(_kNudgeHapticKey, v);
+    notifyListeners();
+  }
+
   // 看板与纪念日/语录配置写入
   Future<void> setShowTipsBanner(bool v) async {
     showTipsBanner = v;
@@ -209,6 +281,38 @@ class AppSettings extends ChangeNotifier {
     customTips = cleaned;
     await _prefs.setStringList("aegis_custom_tips", customTips);
     notifyListeners();
+  }
+
+  Future<void> setMyStatus(UserStatus? status) async {
+    _myStatus = status;
+    if (status == null) {
+      await _prefs.remove(_kMyStatusKey);
+    } else {
+      await _prefs.setString(_kMyStatusKey, jsonEncode(status.toJson()));
+    }
+    notifyListeners();
+    unawaited(onSyncMyStatus?.call(status));
+  }
+
+  /// 静默更新搭档状态（不弹通知、不进收件箱）
+  void replacePartnerStatus(UserStatus? remoteStatus, double remoteTs) {
+    if (remoteTs < lastPartnerStatusSyncTs && _partnerStatus != null) return;
+    lastPartnerStatusSyncTs = remoteTs;
+    _prefs.setDouble(_kPartnerStatusSyncTsKey, remoteTs);
+
+    final next = (remoteStatus != null && !remoteStatus.isExpired)
+        ? remoteStatus
+        : null;
+    final changed =
+        _partnerStatus?.toJson().toString() != next?.toJson().toString();
+    _partnerStatus = next;
+
+    if (next == null) {
+      _prefs.remove(_kPartnerStatusKey);
+    } else {
+      _prefs.setString(_kPartnerStatusKey, jsonEncode(next.toJson()));
+    }
+    if (changed) notifyListeners();
   }
 
   /// 用云端对方的完整 tips 列表覆盖本地缓存（含空数组清空），返回是否有新增条目
@@ -489,5 +593,62 @@ class AppSettings extends ChangeNotifier {
       _prefs.setString(
           "unlocked_achievements", jsonEncode(unlockedAchievements));
     }
+  }
+}
+
+class UserStatus {
+  final String code;
+  final String emoji;
+  final String label;
+  final String text;
+  final double updatedAt;
+  final double expiresAt;
+
+  const UserStatus({
+    required this.code,
+    required this.emoji,
+    required this.label,
+    this.text = "",
+    required this.updatedAt,
+    required this.expiresAt,
+  });
+
+  bool get isExpired {
+    final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
+    return expiresAt > 0 && nowSec >= expiresAt;
+  }
+
+  /// 胶囊内展示的紧凑文案
+  String get shortDisplay =>
+      text.trim().isNotEmpty ? "$emoji ${text.trim()}" : "$emoji $label";
+
+  /// 设置页展示的完整文案
+  String get fullDisplay => text.trim().isNotEmpty
+      ? "$emoji $label · ${text.trim()}"
+      : "$emoji $label";
+
+  Map<String, dynamic> toJson() => {
+    "code": code,
+    "emoji": emoji,
+    "label": label,
+    "text": text,
+    "updated_at": updatedAt,
+    "expires_at": expiresAt,
+  };
+
+  static UserStatus? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final code = (raw["code"] ?? "").toString().trim();
+    final emoji = (raw["emoji"] ?? "").toString().trim();
+    final label = (raw["label"] ?? "").toString().trim();
+    if (code.isEmpty || label.isEmpty) return null;
+    return UserStatus(
+      code: code,
+      emoji: emoji,
+      label: label,
+      text: (raw["text"] ?? "").toString().trim(),
+      updatedAt: (raw["updated_at"] as num?)?.toDouble() ?? 0.0,
+      expiresAt: (raw["expires_at"] as num?)?.toDouble() ?? 0.0,
+    );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import '../core/app_settings.dart';
 import '../core/constants.dart';
 import '../core/session_keeper.dart';
 import 'auth_space_service.dart';
@@ -208,6 +209,43 @@ class CloudTodoService {
           "source": "todo",
           "title": "__AEGIS_TIP_SYNC__",
           "note": encodedList,
+          "is_done": true,
+          "updated_at": nowIso,
+        },
+      );
+    }
+  }
+
+  /// 静默同步个人状态至云端空间（清除状态时传 null）
+  Future<void> syncMyStatus(UserStatus? status) async {
+    final spaceId = _auth.spaceId;
+    final userId = _auth.userId;
+    if (!_auth.isLoggedIn || spaceId == null || userId == null) return;
+
+    final payload = status == null ? "" : jsonEncode(status.toJson());
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final dio = _buildDio(prefer: "return=representation");
+
+    final patchResp = await dio.patch(
+      "?space_id=eq.$spaceId&owner_id=eq.$userId&title=eq.__AEGIS_STATUS_SYNC__",
+      data: {
+        "note": payload,
+        "updated_at": nowIso,
+        "is_done": true,
+      },
+    );
+
+    final updatedList =
+    patchResp.data is List ? patchResp.data as List : const [];
+    if (updatedList.isEmpty) {
+      await _buildDio(prefer: "return=minimal").post(
+        "",
+        data: {
+          "space_id": spaceId,
+          "owner_id": userId,
+          "source": "todo",
+          "title": "__AEGIS_STATUS_SYNC__",
+          "note": payload,
           "is_done": true,
           "updated_at": nowIso,
         },

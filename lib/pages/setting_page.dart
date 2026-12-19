@@ -10,6 +10,7 @@ import '../services/notification_service.dart';
 import '../widgets/tips_config_sheet.dart';
 import '../services/auth_space_service.dart';
 import '../widgets/space_pairing_sheet.dart';
+import '../widgets/status_picker_sheet.dart';
 
 class SettingPage extends StatefulWidget {
   final AppSettings settings;
@@ -150,8 +151,8 @@ class _SettingPageState extends State<SettingPage> {
               // 4. 永久注销账号（高危操作收纳在账号设置最底部）
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                leading:
-                const Icon(Icons.person_off_outlined, color: Colors.redAccent),
+                leading: const Icon(Icons.person_off_outlined,
+                    color: Colors.redAccent),
                 title: const Text(
                   "永久注销账号",
                   style: TextStyle(
@@ -793,35 +794,6 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  Widget _subCategoryTag(String label) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 4),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            height: 12,
-            decoration: BoxDecoration(
-              color: accent,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: accent,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _footnote(String text) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
@@ -1168,15 +1140,169 @@ class _SettingPageState extends State<SettingPage> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        _hairline(),
-                        _navigationRow(
-                          title: "我的昵称",
-                          trailingText: myNickname,
-                          trailingColor: accent,
-                          trailingIcon: Icons.edit_outlined,
-                          onTap: _showEditNicknameDialog,
+                        const SizedBox(height: 10),
+                        // 第一行下方：我的状态 + 搭档状态（同一条目）
+                        Row(
+                          children: [
+                            // 我的状态
+                            Flexible(
+                              child: s.myStatus == null
+                                  ? InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () =>
+                                    showWechatStatusFlow(context, s),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    borderRadius:
+                                    BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: (isDark
+                                          ? Colors.white
+                                          : Colors.black)
+                                          .withValues(alpha: 0.22),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.add_rounded, size: 14),
+                                      SizedBox(width: 2),
+                                      Text(
+                                        "状态",
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                                  : InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () =>
+                                    showStatusActionSheet(context, s),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: accent.withValues(
+                                        alpha: isDark ? 0.16 : 0.10),
+                                    borderRadius:
+                                    BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          s.myStatus!.shortDisplay,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: accent,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 15,
+                                        color: accent.withValues(
+                                            alpha: 0.85),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (hasPartner) ...[
+                              const SizedBox(width: 8),
+                              // 搭档状态（仅显示默认名称，有自定义文案时带小圆点，点击弹出详情）
+                              Flexible(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: s.partnerStatus != null
+                                      ? () => showPartnerStatusDetailSheet(
+                                    context,
+                                    s.partnerStatus!,
+                                    partnerName: partnerName,
+                                  )
+                                      : null,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: (isDark
+                                          ? Colors.white
+                                          : const Color(0xFF0F172A))
+                                          .withValues(alpha: 0.06),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: s.partnerStatus != null
+                                        ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            "$partnerName：${s.partnerStatus!.emoji} ${s.partnerStatus!.label}",
+                                            maxLines: 1,
+                                            overflow:
+                                            TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: (isDark
+                                                  ? Colors.white
+                                                  : const Color(
+                                                  0xFF0F172A))
+                                                  .withValues(
+                                                  alpha: 0.65),
+                                            ),
+                                          ),
+                                        ),
+                                        if (s.partnerStatus!.text
+                                            .trim()
+                                            .isNotEmpty) ...[
+                                          const SizedBox(width: 5),
+                                          Container(
+                                            width: 5.5,
+                                            height: 5.5,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: isDark
+                                                  ? const Color(
+                                                  0xFFF472B6)
+                                                  : const Color(
+                                                  0xFFE11D48),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    )
+                                        : Text(
+                                      "$partnerName：暂未设置",
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: (isDark
+                                            ? Colors.white
+                                            : const Color(0xFF0F172A))
+                                            .withValues(alpha: 0.65),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
+                        const SizedBox(height: 12),
                         if (hasPartner) ...[
                           _hairline(),
                           _navigationRow(
@@ -1209,21 +1335,20 @@ class _SettingPageState extends State<SettingPage> {
             const SizedBox(height: 16),
 
             // ============================================================
-            // 二、效率与专注规则（待办、日程与番茄钟）
+            // 二、待办与日程规则
             // ============================================================
             StaggeredEntrance(
               index: 1,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _groupHeader("效率与专注规则"),
+                  _groupHeader("待办与日程规则"),
                   GlassCard(
                     padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _subCategoryTag("待办与日程"),
                         _dropdownRow<int>(
                           title: "待办截止提醒",
                           value: s.remindBeforeMinutes,
@@ -1303,59 +1428,6 @@ class _SettingPageState extends State<SettingPage> {
                           onChanged: (v) {
                             if (v != null) s.setWeekStartDay(v);
                           },
-                        ),
-                        _hairline(),
-                        _subCategoryTag("番茄专注"),
-                        _switchRow(
-                          title: "翻转屏幕自动专注",
-                          value: s.flipToFocus,
-                          onChanged: s.setFlipToFocus,
-                        ),
-                        _hairline(),
-                        _dropdownRow<String>(
-                          title: "屏幕常亮",
-                          value: s.keepScreenOnMode,
-                          items: const [
-                            DropdownMenuItem(
-                                value: "fullscreen", child: Text("仅全屏时")),
-                            DropdownMenuItem(
-                                value: "running", child: Text("计时期间")),
-                            DropdownMenuItem(
-                                value: "system", child: Text("跟随系统")),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) s.setKeepScreenOnMode(v);
-                          },
-                        ),
-                        _hairline(),
-                        _switchRow(
-                          title: "全屏默认黑夜模式",
-                          value: s.fullscreenAutoDark,
-                          onChanged: s.setFullscreenAutoDark,
-                        ),
-                        _hairline(),
-                        _switchRow(
-                          title: "专注结束自动休息",
-                          value: s.autoStartRest,
-                          onChanged: s.setAutoStartRest,
-                        ),
-                        _hairline(),
-                        _switchRow(
-                          title: "休息结束自动继续",
-                          value: s.autoStartNextFocus,
-                          onChanged: s.setAutoStartNextFocus,
-                        ),
-                        _hairline(),
-                        _switchRow(
-                          title: "提示音",
-                          value: s.pomodoroSound,
-                          onChanged: s.setPomodoroSound,
-                        ),
-                        _hairline(),
-                        _switchRow(
-                          title: "震动反馈",
-                          value: s.pomodoroVibrate,
-                          onChanged: s.setPomodoroVibrate,
                         ),
                       ],
                     ),
@@ -1488,14 +1560,14 @@ class _SettingPageState extends State<SettingPage> {
             const SizedBox(height: 16),
 
             // ============================================================
-            // 五、个性化与顶部看板
+            // 五、个性化
             // ============================================================
             StaggeredEntrance(
               index: 4,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _groupHeader("个性化与顶部看板"),
+                  _groupHeader("个性化"),
                   GlassCard(
                     padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -1522,20 +1594,90 @@ class _SettingPageState extends State<SettingPage> {
                             width: double.infinity,
                             height: 0,
                           ),
-                          secondChild: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _hairline(),
-                              _navigationRow(
-                                title: "贴士与重要日子设置",
-                                trailingText: s.enableMilestone
-                                    ? "已开启纪念日"
-                                    : "自定义语录与纪念日",
-                                onTap: () => showTipsConfigSheet(context, s),
+                          secondChild: Padding(
+                            padding: const EdgeInsets.only(left: 14),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  left: BorderSide(
+                                    color: (isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A))
+                                        .withValues(alpha: 0.12),
+                                    width: 1.5,
+                                  ),
+                                ),
                               ),
-                            ],
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 12),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _hairline(),
+                                    _navigationRow(
+                                      title: "贴士与重要日子设置",
+                                      trailingText: s.enableMilestone
+                                          ? "已开启纪念日"
+                                          : "自定义语录与纪念日",
+                                      onTap: () =>
+                                          showTipsConfigSheet(context, s),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ),
+                        if (hasPartner) ...[
+                          _hairline(),
+                          _switchRow(
+                            title: "显示悬浮轻敲按钮",
+                            subtitle: "关闭后隐藏页面边缘的轻敲悬浮球",
+                            value: s.showNudgeFab,
+                            onChanged: s.setShowNudgeFab,
+                          ),
+                          _AnimatedSettingItem(
+                            visible: s.showNudgeFab,
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 14),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    left: BorderSide(
+                                      color: (isDark
+                                          ? Colors.white
+                                          : const Color(0xFF0F172A))
+                                          .withValues(alpha: 0.12),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 12),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _hairline(),
+                                      _switchRow(
+                                        title: "显示搭档状态胶囊",
+                                        subtitle: "从轻敲按钮旁展开对方当前状态，点击可看详情",
+                                        value: s.showPartnerStatusPill,
+                                        onChanged: s.setShowPartnerStatusPill,
+                                      ),
+                                      _hairline(),
+                                      _switchRow(
+                                        title: "轻敲震动反馈",
+                                        subtitle: "收到搭档轻敲时触发心跳震动",
+                                        value: s.nudgeHapticEnabled,
+                                        onChanged: s.setNudgeHapticEnabled,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
