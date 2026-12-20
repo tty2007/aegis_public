@@ -17,7 +17,7 @@ class AppConstants {
     // [AUTO_CHANGELOG_ANCHOR]
     {
       "version": "1.0.0-beta.5",
-      "date": "2026-12-20",
+      "date": "2026-12-21",
       "notes": "优化了一些问题",
     },
     {

@@ -34,6 +34,18 @@ class GiteeUpdater {
     defaultValue: true,
   );
 
+  /// 全局新版本小红点状态（任意页面可用 ValueListenableBuilder 监听）
+  static final ValueNotifier<bool> hasUpdate = ValueNotifier<bool>(false);
+
+  /// 最近一次检测到的新版本详情（无更新时为 null）
+  static final ValueNotifier<UpdateInfo?> latestUpdate =
+  ValueNotifier<UpdateInfo?>(null);
+
+  /// 手动清除小红点（例如用户选择忽略当前版本时调用）
+  static void clearUpdateBadge() {
+    hasUpdate.value = false;
+  }
+
   Dio _buildDio() {
     return Dio(BaseOptions(
       baseUrl: "${AppConstants.supabaseUrl}/rest/v1/app_config",
@@ -58,7 +70,11 @@ class GiteeUpdater {
 
   /// 从 Supabase app_config 表检测新版本（支持主版本号、预发布后缀及 +构建号比对）
   Future<UpdateInfo?> checkForUpdate() async {
-    if (!enableSelfUpdate) return null;
+    if (!enableSelfUpdate) {
+      latestUpdate.value = null;
+      hasUpdate.value = false;
+      return null;
+    }
     if (AppConstants.supabaseUrl.isEmpty ||
         AppConstants.supabaseAnonKey.isEmpty) {
       return null;
@@ -82,10 +98,18 @@ class GiteeUpdater {
       );
 
       final list = resp.data is List ? resp.data as List : const [];
-      if (list.isEmpty || list.first is! Map) return null;
+      if (list.isEmpty || list.first is! Map) {
+        latestUpdate.value = null;
+        hasUpdate.value = false;
+        return null;
+      }
 
       final row = Map<String, dynamic>.from(list.first as Map);
-      if (row["enable_cloud_update"] == false) return null;
+      if (row["enable_cloud_update"] == false) {
+        latestUpdate.value = null;
+        hasUpdate.value = false;
+        return null;
+      }
 
       final latestVersion = (row["latest_version"] ?? "")
           .toString()
@@ -100,22 +124,33 @@ class GiteeUpdater {
       (row["release_notes"] ?? "修复已知问题并优化同步体验").toString();
       final forceFlag = row["force_update"] == true;
 
-      if (latestVersion.isEmpty || downloadUrl.isEmpty) return null;
+      if (latestVersion.isEmpty || downloadUrl.isEmpty) {
+        latestUpdate.value = null;
+        hasUpdate.value = false;
+        return null;
+      }
 
       if (_isNewerVersion(latestVersion, currentVersion)) {
         final mustForce = forceFlag ||
             (minVersion.isNotEmpty &&
                 _isNewerVersion(minVersion, currentVersion));
-        return UpdateInfo(
+        final info = UpdateInfo(
           // 弹窗标题展示干净的主版本号，不暴露 +构建号
           version: latestVersion.split('+')[0],
           downloadUrl: downloadUrl,
           changelog: changelog,
           isForce: mustForce,
         );
+        latestUpdate.value = info;
+        hasUpdate.value = true;
+        return info;
       }
+
+      latestUpdate.value = null;
+      hasUpdate.value = false;
       return null;
     } catch (_) {
+      // 网络波动时不改动现有红点状态，避免误清已发现的更新提示
       return null;
     }
   }
