@@ -2,7 +2,7 @@ import 'app_settings.dart';
 import 'env_config.dart';
 
 class AppConstants {
-  static const String appVersion = "1.0.0-beta.4";
+  static const String appVersion = "1.0.0-beta.5";
   static const String releaseApiUrl = EnvConfig.updateCheckUrl;
   static const String repoWebUrl = EnvConfig.updateCheckUrl;
 
@@ -16,14 +16,19 @@ class AppConstants {
   static const List changelogHistory = [
     // [AUTO_CHANGELOG_ANCHOR]
     {
-      "version": "1.0.0-beta.4",
-      "date": "2026-12-19",
-      "notes": "更新了登陆页面 新增了‘状态’",
+      "version": "1.0.0-beta.5",
+      "date": "2026-12-20",
+      "notes": "优化了日程创建的逻辑和表现方式",
     },
     {
       "version": "1.0.0-beta.3",
-      "date": "2026-12-18",
-      "notes": "暂时隐藏了语音记录待办日程的入口，修复了tips双方同步异常的问题，调整了轻敲按钮的位置，新增了桌面小组件功能",
+      "date": "2026-12-20",
+      "notes": "优化了日程创建的逻辑和表现方式",
+    },
+    {
+      "version": "1.0.0-beta.4",
+      "date": "2026-12-19",
+      "notes": "更新了登陆页面 新增了‘状态’",
     },
     {
       "version": "1.0.0-beta.2",

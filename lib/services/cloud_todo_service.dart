@@ -360,6 +360,28 @@ class CloudTodoService {
     return <String, dynamic>{};
   }
 
+  Future<void> updateSchedule(
+      int id, {
+        required String title,
+        required String dateStr,
+        String timeRange = "全天",
+        String category = "academic",
+        String note = "",
+      }) async {
+    final dio = _buildDio(prefer: "return=minimal");
+    await dio.patch(
+      "?id=eq.$id",
+      data: {
+        "title": title,
+        "date_str": dateStr,
+        "time_range": timeRange,
+        "category": category,
+        "note": note,
+        "updated_at": DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+  }
+
   Future<void> updateTodo(
       int id, {
         required String title,

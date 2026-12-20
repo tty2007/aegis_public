@@ -24,7 +24,7 @@ import 'pages/auth_pairing_page.dart';
 import 'pages/todo_page.dart';
 import 'pages/schedule_page.dart';
 import 'pages/pomodoro_page.dart';
-import 'pages/setting_page.dart';
+import 'pages/profile_page.dart';
 import 'core/space_relation_theme.dart';
 import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
@@ -223,11 +223,11 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         title == "__AEGIS_SNAP_RES__";
   }
 
-  /// 心跳间隔放宽至 60 秒，大幅减少数据库死元组产生
+  /// 心跳间隔收紧至 30 秒，让在线状态同步更及时
   void _reportPresenceHeartbeat({bool force = false}) {
     if (!_auth.isLoggedIn) return;
     final now = DateTime.now();
-    if (!force && now.difference(_lastHeartbeatSentAt).inSeconds < 60) {
+    if (!force && now.difference(_lastHeartbeatSentAt).inSeconds < 30) {
       return;
     }
     _lastHeartbeatSentAt = now;
@@ -629,6 +629,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   double _lastPartnerHeartbeatTs = 0.0;
   bool _partnerInit = false;
   bool _pendingRealtimePull = false;
+  String? _boundSpaceKey; // 用于识别是否刚绑定/切换了新搭档
 
   void _startRealtimeSync() {
     RealtimeSyncService.instance.start(
@@ -769,7 +770,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         unawaited(InboxService.instance.addMessage(
           type: InboxType.system,
           title: "发现新版本 ${info.version}",
-          body: "前往「设置 → 检查更新」即可查看更新内容并升级。",
+          body: "前往「我的 → 设置 → 检查更新」即可查看更新内容并升级。",
         ));
       }
     } catch (_) {}
@@ -793,31 +794,54 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     if (!valid) return;
     RealtimeSyncService.instance.updateAuthToken(_auth.accessToken);
 
-    _reportPresenceHeartbeat();
     try {
       _profileSyncTick++;
       final shouldSyncProfile = forceFull || _profileSyncTick % 2 == 1;
       final prevRaw = _auth.rawPartnerNickname;
 
-      // 首次同步或强制校对时拉取全量，日常轮询与下拉刷新拉取（游标 - 15秒容差）增量变更
-      final useFullSync =
-          forceFull || !_hasCompletedFullSync || _maxServerUpdatedAt <= 0;
+      // 先同步档案，再检测空间/搭档是否发生变化，确保使用最新绑定状态决定是否全量拉取
+      if (shouldSyncProfile) {
+        await _auth.syncProfileAndSpace();
+      }
 
-      // 档案同步与业务数据拉取并发执行，消除串行等待
-      final profileFuture = shouldSyncProfile
-          ? _auth.syncProfileAndSpace()
-          : Future<void>.value();
-      final itemsFuture = useFullSync
-          ? _cloud.fetchAll()
-          : _cloud.fetchDelta(
+      // 提前检测空间/搭档是否发生变化（解绑或重绑定）
+      final currentSpaceKey = _auth.hasPartner
+          ? "${_auth.spaceId ?? ''}|${_auth.rawPartnerNickname ?? ''}"
+          : null;
+      final spaceChanged = currentSpaceKey != _boundSpaceKey;
+      if (spaceChanged) {
+        _boundSpaceKey = currentSpaceKey;
+        _partnerInit = false;
+        _hasCompletedFullSync = false;
+        _maxServerUpdatedAt = 0.0;
+        _allItemsById.clear();
+        _lastPartnerDoneMap.clear();
+        _lastPartnerScheduleSigMap.clear();
+        _lastPartnerNudgeTs = 0.0;
+        _lastPartnerHeartbeatTs = 0.0;
+        _lastHeartbeatSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+        // 立刻向新空间补发一次心跳，并重连 Realtime 订阅
+        _reportPresenceHeartbeat(force: true);
+        if (_auth.hasPartner) {
+          _startRealtimeSync();
+        }
+      } else {
+        _reportPresenceHeartbeat();
+      }
+
+      // 若本次空间刚切换，强制走全量拉取，绝不用旧空间的游标
+      final useFullSync = forceFull ||
+          spaceChanged ||
+          !_hasCompletedFullSync ||
+          _maxServerUpdatedAt <= 0;
+
+      final fetchedRows = useFullSync
+          ? await _cloud.fetchAll()
+          : await _cloud.fetchDelta(
         (_maxServerUpdatedAt - 15.0).clamp(0, double.infinity),
       );
 
-      final results =
-      await Future.wait<dynamic>([profileFuture, itemsFuture]);
-      final fetchedRows = results[1] as List<TodoRow>;
-
-      if (shouldSyncProfile) {
+      if (shouldSyncProfile && !spaceChanged) {
         final currRaw = _auth.rawPartnerNickname;
         if (prevRaw != null &&
             currRaw != null &&
@@ -845,18 +869,19 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       final myDisplayName = _auth.nickname ?? "你";
       final isDndNow = widget.settings.isInDndPeriod;
 
-      // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士 / 个人状态信号行
+      // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士 / 个人状态 / 心跳信号行
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
       List<String>? latestPartnerTipList;
       double latestPartnerTipTs = 0.0;
+      double latestHbTs = 0.0;
 
       for (final r in fetchedRows) {
         if (r["owner"] == "ning" && _isSignalRow(r)) {
           final ts = (r["updated_at"] as num?)?.toDouble() ?? 0.0;
           if (_isHeartbeatRow(r)) {
-            if (ts > _lastPartnerHeartbeatTs) {
-              _lastPartnerHeartbeatTs = ts;
+            if (ts > latestHbTs) {
+              latestHbTs = ts;
             }
             continue;
           }
@@ -911,13 +936,20 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       }
 
+      if (useFullSync) {
+        _lastPartnerHeartbeatTs = latestHbTs;
+      } else if (latestHbTs > _lastPartnerHeartbeatTs) {
+        _lastPartnerHeartbeatTs = latestHbTs;
+      }
+
       // 1A. 搭档更新了自定义贴士：全量覆盖本地 partnerTips（包含清空为 []）
+      // 首次基线同步（_partnerInit == false）只记录时间戳，不弹通知也不进收件箱
       if (latestPartnerTipList != null) {
         final hasNewTip = widget.settings.replacePartnerTips(
           latestPartnerTipList,
           latestPartnerTipTs,
         );
-        if (hasNewTip && latestPartnerTipList.isNotEmpty) {
+        if (_partnerInit && hasNewTip && latestPartnerTipList.isNotEmpty) {
           if (_collapseHeader && mounted) {
             setState(() => _collapseHeader = false);
           }
@@ -1191,7 +1223,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         onScrollCollapseChanged: _handleScrollCollapseChanged,
       ),
       PomodoroPage(settings: widget.settings),
-      SettingPage(
+      ProfilePage(
         settings: widget.settings,
         onSyncNow: () => _pullCloudData(forceFull: true),
         onOpenSpacePairing: widget.onOpenSpacePairing,
@@ -1223,9 +1255,9 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           label: "番茄钟",
         ),
         LiquidNavItem(
-          icon: Icons.settings_outlined,
-          activeIcon: Icons.settings_rounded,
-          label: "设置",
+          icon: Icons.person_outline_rounded,
+          activeIcon: Icons.person_rounded,
+          label: "我的",
         ),
       ],
     );
@@ -1372,13 +1404,18 @@ class _DraggableEdgeFab extends StatefulWidget {
 
 class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
   static const double _edgeMargin = 16.0;
-  Offset? _offset;
+  ValueNotifier<Offset?>? _offsetNotifier;
   bool _isDragging = false;
+  Offset? _dragStartGlobal;
+  Offset? _offsetAtDragStart;
+
+  ValueNotifier<Offset?> get _safeOffsetNotifier =>
+      _offsetNotifier ??= ValueNotifier<Offset?>(widget.initialOffset);
 
   @override
   void initState() {
     super.initState();
-    _offset = widget.initialOffset;
+    _offsetNotifier = ValueNotifier<Offset?>(widget.initialOffset);
   }
 
   @override
@@ -1387,8 +1424,15 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
     if (!_isDragging &&
         widget.initialOffset != oldWidget.initialOffset &&
         widget.initialOffset != null) {
-      _offset = widget.initialOffset;
+      _safeOffsetNotifier.value = widget.initialOffset;
     }
+  }
+
+  @override
+  void dispose() {
+    _offsetNotifier?.dispose();
+    _offsetNotifier = null;
+    super.dispose();
   }
 
   @override
@@ -1406,211 +1450,252 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
     final maxY =
     (size.height - fabSize - bottomSafe).clamp(topSafe, double.infinity);
 
-    final current = _offset ?? Offset(maxX, maxY);
-    final clampedX = current.dx.clamp(_edgeMargin, maxX);
-    final clampedY = current.dy.clamp(topSafe, maxY);
-    final expandRight = clampedX < (size.width - fabSize) / 2;
+    Offset clampOffset(Offset raw) => Offset(
+      raw.dx.clamp(_edgeMargin, maxX),
+      raw.dy.clamp(topSafe, maxY),
+    );
 
-    void onDragUpdate(Offset delta) {
-      final base = _offset ?? Offset(clampedX, clampedY);
-      setState(() {
-        _isDragging = true;
-        _offset = Offset(
-          (base.dx + delta.dx).clamp(_edgeMargin, maxX),
-          (base.dy + delta.dy).clamp(topSafe, maxY),
-        );
-      });
+    void beginDrag(Offset globalPos, Offset currentClamped) {
+      _dragStartGlobal = globalPos;
+      _offsetAtDragStart = currentClamped;
+      if (!_isDragging) {
+        setState(() => _isDragging = true);
+      }
     }
 
-    void onDragEnd() {
-      final base = _offset ?? Offset(clampedX, clampedY);
+    void updateByGlobal(Offset globalPos, Offset fallbackClamped) {
+      final startGlobal = _dragStartGlobal ?? globalPos;
+      final startOffset = _offsetAtDragStart ?? fallbackClamped;
+      if (!_isDragging) {
+        setState(() => _isDragging = true);
+      }
+      _safeOffsetNotifier.value =
+          clampOffset(startOffset + (globalPos - startGlobal));
+    }
+
+    void updateByDelta(Offset delta, Offset fallbackClamped) {
+      final base = _safeOffsetNotifier.value ?? fallbackClamped;
+      if (!_isDragging) {
+        setState(() => _isDragging = true);
+      }
+      _safeOffsetNotifier.value = clampOffset(base + delta);
+    }
+
+    void finishDrag(Offset fallbackClamped) {
+      final base = clampOffset(_safeOffsetNotifier.value ?? fallbackClamped);
       final snapX = base.dx < (size.width - fabSize) / 2 ? _edgeMargin : maxX;
-      final snapped = Offset(
-        snapX,
-        base.dy.clamp(topSafe, maxY),
-      );
-      setState(() {
-        _isDragging = false;
-        _offset = snapped;
-      });
+      final snapped = Offset(snapX, base.dy);
+      _dragStartGlobal = null;
+      _offsetAtDragStart = null;
+      _safeOffsetNotifier.value = snapped;
+      if (_isDragging) {
+        setState(() => _isDragging = false);
+      }
       widget.onPositionSaved(snapped);
     }
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (widget.overlayBuilder != null)
-          widget.overlayBuilder!(
-            context,
-            clampedX,
-            clampedY,
-            fabSize,
-            maxX,
-            size,
-            topSafe,
-          ),
-        // 一体化「细胞分裂」式按钮 + 搭档状态胶囊（拖动时丝滑收回，圆形边框全程不变形）
-        if (!AppConstants.enableVoiceMemo)
-          AnimatedPositioned(
-            duration: _isDragging
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            left: expandRight ? clampedX : null,
-            right: expandRight ? null : (size.width - clampedX - fabSize),
-            top: clampedY,
-            height: fabSize,
-            child: ListenableBuilder(
-              listenable: widget.settings,
-              builder: (context, _) {
-                final st = widget.settings.partnerStatus;
-                final show = widget.settings.showPartnerStatusPill &&
-                    st != null &&
-                    !_isDragging;
-                final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<Offset?>(
+      valueListenable: _safeOffsetNotifier,
+      builder: (context, rawOffset, _) {
+        final current = rawOffset ?? Offset(maxX, maxY);
+        final clamped = clampOffset(current);
+        final clampedX = clamped.dx;
+        final clampedY = clamped.dy;
+        final expandRight = clampedX < (size.width - fabSize) / 2;
 
-                final pillBg = isDark
-                    ? const Color(0xFF3B1D2A).withValues(alpha: 0.94)
-                    : const Color(0xFFFFF0F3);
-                final pillBorder = isDark
-                    ? const Color(0xFFF472B6).withValues(alpha: 0.48)
-                    : const Color(0xFFF9A8B8);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (widget.overlayBuilder != null)
+              widget.overlayBuilder!(
+                context,
+                clampedX,
+                clampedY,
+                fabSize,
+                maxX,
+                size,
+                topSafe,
+              ),
+            if (!AppConstants.enableVoiceMemo)
+              AnimatedPositioned(
+                duration: _isDragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                left: clampedX,
+                top: clampedY,
+                height: fabSize,
+                child: ListenableBuilder(
+                  listenable: widget.settings,
+                  builder: (context, _) {
+                    final st = widget.settings.partnerStatus;
+                    final show = widget.settings.showPartnerStatusPill &&
+                        st != null &&
+                        !_isDragging;
+                    final isDark =
+                        Theme.of(context).brightness == Brightness.dark;
 
-                // 锁定按钮本体为严格正圆，任何帧下都不参与缩放或拉伸
-                final fabWidget = SizedBox(
-                  width: fabSize,
-                  height: fabSize,
-                  child: RepaintBoundary(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onPanUpdate: (d) => onDragUpdate(d.delta),
-                      onPanEnd: (_) => onDragEnd(),
-                      onPanCancel: onDragEnd,
-                      child: widget.childBuilder(onDragUpdate, onDragEnd),
-                    ),
-                  ),
-                );
+                    final pillBg = isDark
+                        ? const Color(0xFF3B1D2A).withValues(alpha: 0.94)
+                        : const Color(0xFFFFF0F3);
+                    final pillBorder = isDark
+                        ? const Color(0xFFF472B6).withValues(alpha: 0.48)
+                        : const Color(0xFFF9A8B8);
 
-                // 仅显示 emoji + 默认状态名；有自定义文案时末尾加小圆点，点击弹出完整卡片
-                final statusPart = ClipRect(
-                  child: AnimatedSize(
-                    duration: const Duration(milliseconds: 300),
-                    reverseDuration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    alignment: expandRight
-                        ? Alignment.centerLeft
-                        : Alignment.centerRight,
-                    child: show
-                        ? GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => showPartnerStatusDetailSheet(
-                        context,
-                        st,
-                        partnerName:
-                        AuthSpaceService.instance.partnerNickname ??
-                            "搭档",
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 132),
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            left: expandRight ? 2 : 16,
-                            right: expandRight ? 16 : 2,
-                          ),
-                          child: AnimatedOpacity(
-                            duration: const Duration(milliseconds: 180),
-                            opacity: show ? 1.0 : 0.0,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    "${st.emoji} ${st.label}",
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: isDark
-                                          ? const Color(0xFFFFE4EC)
-                                          : const Color(0xFF881337),
-                                    ),
-                                  ),
-                                ),
-                                if (st.text.trim().isNotEmpty) ...[
-                                  const SizedBox(width: 5),
-                                  Container(
-                                    width: 5.5,
-                                    height: 5.5,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: isDark
-                                          ? const Color(0xFFF472B6)
-                                          : const Color(0xFFE11D48),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                    final fabWidget = SizedBox(
+                      key: const ValueKey("nudge_fab_slot"),
+                      width: fabSize,
+                      height: fabSize,
+                      child: RepaintBoundary(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: (d) =>
+                              beginDrag(d.globalPosition, clamped),
+                          onPanUpdate: (d) =>
+                              updateByGlobal(d.globalPosition, clamped),
+                          onPanEnd: (_) => finishDrag(clamped),
+                          onPanCancel: () => finishDrag(clamped),
+                          child: IgnorePointer(
+                            ignoring: _isDragging,
+                            child: widget.childBuilder(
+                                  (delta) => updateByDelta(delta, clamped),
+                                  () => finishDrag(clamped),
                             ),
                           ),
                         ),
                       ),
-                    )
-                        : const SizedBox(height: 0, width: 0),
-                  ),
-                );
+                    );
 
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  height: fabSize,
-                  // 只放底色，不放 border，避免把内部 64×64 的圆往外撑出 2.4px
-                  decoration: BoxDecoration(
-                    color: show ? pillBg : pillBg.withValues(alpha: 0.0),
-                    borderRadius: BorderRadius.circular(fabSize / 2),
-                  ),
-                  // 描边放到 foregroundDecoration，严格贴合外边缘，不占任何布局宽度
-                  foregroundDecoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(fabSize / 2),
-                    border: Border.all(
-                      color: show
-                          ? pillBorder
-                          : pillBorder.withValues(alpha: 0.0),
-                      width: 1.2,
+                    final statusPart = ClipRect(
+                      key: const ValueKey("nudge_status_slot"),
+                      child: AnimatedSize(
+                        duration: const Duration(milliseconds: 300),
+                        reverseDuration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        alignment: expandRight
+                            ? Alignment.centerLeft
+                            : Alignment.centerRight,
+                        child: show
+                            ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => showPartnerStatusDetailSheet(
+                            context,
+                            st,
+                            partnerName: AuthSpaceService
+                                .instance.partnerNickname ??
+                                "搭档",
+                          ),
+                          child: ConstrainedBox(
+                            constraints:
+                            const BoxConstraints(maxWidth: 132),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                left: expandRight ? 2 : 16,
+                                right: expandRight ? 16 : 2,
+                              ),
+                              child: AnimatedOpacity(
+                                duration:
+                                const Duration(milliseconds: 180),
+                                opacity: show ? 1.0 : 0.0,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        "${st.emoji} ${st.label}",
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? const Color(0xFFFFE4EC)
+                                              : const Color(0xFF881337),
+                                        ),
+                                      ),
+                                    ),
+                                    if (st.text.trim().isNotEmpty) ...[
+                                      const SizedBox(width: 5),
+                                      Container(
+                                        width: 5.5,
+                                        height: 5.5,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: isDark
+                                              ? const Color(0xFFF472B6)
+                                              : const Color(0xFFE11D48),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                            : const SizedBox(height: 0, width: 0),
+                      ),
+                    );
+
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      height: fabSize,
+                      decoration: BoxDecoration(
+                        color: show ? pillBg : pillBg.withValues(alpha: 0.0),
+                        borderRadius: BorderRadius.circular(fabSize / 2),
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(fabSize / 2),
+                        border: Border.all(
+                          color: show
+                              ? pillBorder
+                              : pillBorder.withValues(alpha: 0.0),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: (!_isDragging && !expandRight)
+                            ? [statusPart, fabWidget]
+                            : [fabWidget, statusPart],
+                      ),
+                    );
+                  },
+                ),
+              )
+            else
+              AnimatedPositioned(
+                duration: _isDragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                left: clampedX,
+                top: clampedY,
+                width: fabSize,
+                height: fabSize,
+                child: RepaintBoundary(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (d) => beginDrag(d.globalPosition, clamped),
+                    onPanUpdate: (d) =>
+                        updateByGlobal(d.globalPosition, clamped),
+                    onPanEnd: (_) => finishDrag(clamped),
+                    onPanCancel: () => finishDrag(clamped),
+                    child: IgnorePointer(
+                      ignoring: _isDragging,
+                      child: widget.childBuilder(
+                            (delta) => updateByDelta(delta, clamped),
+                            () => finishDrag(clamped),
+                      ),
                     ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: expandRight
-                        ? [fabWidget, statusPart]
-                        : [statusPart, fabWidget],
-                  ),
-                );
-              },
-            ),
-          )
-        else
-          AnimatedPositioned(
-            duration: _isDragging
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            left: clampedX,
-            top: clampedY,
-            width: fabSize,
-            height: fabSize,
-            child: RepaintBoundary(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onPanUpdate: (d) => onDragUpdate(d.delta),
-                onPanEnd: (_) => onDragEnd(),
-                onPanCancel: onDragEnd,
-                child: widget.childBuilder(onDragUpdate, onDragEnd),
+                ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
