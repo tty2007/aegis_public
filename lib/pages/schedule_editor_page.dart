@@ -1134,7 +1134,8 @@ class _ScheduleEditorPageState extends State<ScheduleEditorPage> {
                   ),
                   TextField(
                     controller: _titleCtrl,
-                    autofocus: !_isEditing,
+                    autofocus: false,
+                    onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w500),
                     decoration: const InputDecoration(

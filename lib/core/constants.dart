@@ -18,7 +18,7 @@ class AppConstants {
     {
       "version": "1.0.0-beta.5",
       "date": "2026-12-20",
-      "notes": "优化了日程创建的逻辑和表现方式",
+      "notes": "优化了一些问题",
     },
     {
       "version": "1.0.0-beta.3",
