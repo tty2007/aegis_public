@@ -296,6 +296,17 @@ class AppSettings extends ChangeNotifier {
 
   /// 静默更新搭档状态（不弹通知、不进收件箱）
   void replacePartnerStatus(UserStatus? remoteStatus, double remoteTs) {
+    // 切换搭档或解绑时强制重置
+    if (remoteStatus == null && remoteTs == 0.0) {
+      final hadStatus = _partnerStatus != null;
+      _partnerStatus = null;
+      lastPartnerStatusSyncTs = 0.0;
+      _prefs.remove(_kPartnerStatusKey);
+      _prefs.setDouble(_kPartnerStatusSyncTsKey, 0.0);
+      if (hadStatus) notifyListeners();
+      return;
+    }
+
     if (remoteTs < lastPartnerStatusSyncTs && _partnerStatus != null) return;
     lastPartnerStatusSyncTs = remoteTs;
     _prefs.setDouble(_kPartnerStatusSyncTsKey, remoteTs);
@@ -317,6 +328,18 @@ class AppSettings extends ChangeNotifier {
 
   /// 用云端对方的完整 tips 列表覆盖本地缓存（含空数组清空），返回是否有新增条目
   bool replacePartnerTips(List<String> remoteTips, double remoteTs) {
+    // 切换搭档或解绑时强制重置
+    if (remoteTips.isEmpty && remoteTs == 0.0) {
+      final hadTips = partnerTips.isNotEmpty || unreadPartnerTip != null;
+      partnerTips = [];
+      unreadPartnerTip = null;
+      lastPartnerTipsSyncTs = 0.0;
+      _prefs.setStringList(_kPartnerTipsKey, partnerTips);
+      _prefs.setDouble(_kPartnerTipsSyncTsKey, 0.0);
+      if (hadTips) notifyListeners();
+      return false;
+    }
+
     if (remoteTs <= lastPartnerTipsSyncTs) return false;
 
     final cleaned = remoteTips

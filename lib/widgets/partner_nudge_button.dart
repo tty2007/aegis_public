@@ -101,7 +101,6 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
         final relTheme = SpaceRelationTheme.fromType(
           AuthSpaceService.instance.relationType,
         );
-        final partnerName = AuthSpaceService.instance.partnerNickname ?? "搭档";
         final primary = relTheme.resolvePrimary(isDark);
         final secondary = relTheme.resolveSecondary(isDark);
 
@@ -115,50 +114,47 @@ class _PartnerNudgeButtonState extends State<PartnerNudgeButton>
           baseSurface,
         );
 
-        return Tooltip(
-          message: "${relTheme.buttonLabel}$partnerName",
-          child: AnimatedBuilder(
-            animation: pulseCtrl,
-            builder: (context, child) {
-              final scale = 1.0 - (pulseCtrl.value * 0.12);
-              return Transform.scale(scale: scale, child: child);
-            },
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => _handleTap(relTheme),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [bgStart, bgEnd],
-                    ),
-                    border: Border.all(
-                      color: primary.withValues(alpha: isDark ? 0.65 : 0.45),
-                      width: 1.25,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: primary.withValues(alpha: isDark ? 0.24 : 0.16),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+        return AnimatedBuilder(
+          animation: pulseCtrl,
+          builder: (context, child) {
+            final scale = 1.0 - (pulseCtrl.value * 0.12);
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _handleTap(relTheme),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [bgStart, bgEnd],
                   ),
-                  child: Center(
-                    child: Icon(
-                      Icons.waving_hand_rounded,
-                      size: 16.5,
-                      color: primary,
+                  border: Border.all(
+                    color: primary.withValues(alpha: isDark ? 0.65 : 0.45),
+                    width: 1.25,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primary.withValues(alpha: isDark ? 0.24 : 0.16),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
                     ),
+                  ],
+                ),
+                child: Center(
+                  child: Icon(
+                    Icons.waving_hand_rounded,
+                    size: 16.5,
+                    color: primary,
                   ),
                 ),
               ),

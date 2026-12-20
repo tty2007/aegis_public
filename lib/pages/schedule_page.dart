@@ -170,17 +170,26 @@ class _SchedulePageState extends State<SchedulePage> {
     return maxCount != null ? "$base（共$maxCount次）" : base;
   }
 
+  String _formatRemindItem(int mins) {
+    if (mins == 0) return "准时";
+    if (mins == 60) return "提前1小时";
+    if (mins == 120) return "提前2小时";
+    if (mins == 1440) return "提前1天";
+    return "提前$mins分钟";
+  }
+
   String _extractRemindSummary(String note) {
     final hasAlarm = note.contains("[ALARM]");
     final reminds = RegExp(r'\[REMIND:(\d+)\]')
         .allMatches(note)
         .map((m) => int.tryParse(m.group(1) ?? ""))
         .whereType<int>()
-        .toList();
+        .toSet()
+        .toList()
+      ..sort();
     final parts = <String>[];
     if (reminds.isNotEmpty) {
-      final min = reminds.first;
-      parts.add(min == 0 ? "准时提醒" : "提前$min分钟提醒");
+      parts.add("${reminds.map(_formatRemindItem).join("、")}提醒");
     }
     if (hasAlarm) parts.add("闹钟");
     return parts.join("·");
@@ -472,7 +481,10 @@ class _SchedulePageState extends State<SchedulePage> {
     try {
       await widget.cloud.deleteTodo(targetId);
       await widget.onRefresh();
-      if (mounted) _optimisticDeleted.remove(id);
+      if (mounted) {
+        _optimisticDeleted.remove(id);
+        _realToTempId.remove(targetId);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticDeleted.remove(id));
@@ -852,48 +864,29 @@ class _SchedulePageState extends State<SchedulePage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: Offset(0, 0.16 * _dayDirection),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: Align(
-                    key: ValueKey("$dayKey-${dayEvents.length}"),
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _formatSelectedDayHeader(dayEvents.length),
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, 0.16 * _dayDirection),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
+              ),
+            ),
+            child: Align(
+              key: ValueKey("$dayKey-${dayEvents.length}"),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _formatSelectedDayHeader(dayEvents.length),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: _themeBlue,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text("新建",
-                    style:
-                    TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                onPressed: () => _openEditor(),
-              ),
-            ],
+            ),
           ),
           const Divider(height: 16),
           if (dayEvents.isEmpty)

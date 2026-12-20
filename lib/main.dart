@@ -630,6 +630,13 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   bool _partnerInit = false;
   bool _pendingRealtimePull = false;
   String? _boundSpaceKey; // 用于识别是否刚绑定/切换了新搭档
+  double _spaceBoundTs = 0.0; // 当前空间绑定的时间基准，仅过滤绑定前的旧一次性事件信号
+
+  String get _todoCacheKey =>
+      "aegis_cached_todos_${_auth.userId ?? 'guest'}_${_auth.spaceId ?? 'none'}";
+
+  String get _spaceBoundTsKey =>
+      "aegis_space_bound_ts_${_auth.userId ?? 'guest'}_${_auth.spaceId ?? 'none'}";
 
   void _startRealtimeSync() {
     RealtimeSyncService.instance.start(
@@ -720,8 +727,11 @@ class _MainHomeScreenState extends State<MainHomeScreen>
   Future<void> _loadLocalCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cacheKey = "aegis_cached_todos_${_auth.userId ?? 'guest'}";
-      final rawJson = prefs.getString(cacheKey);
+      final savedBoundTs = prefs.getDouble(_spaceBoundTsKey);
+      if (savedBoundTs != null && savedBoundTs > 0) {
+        _spaceBoundTs = savedBoundTs;
+      }
+      final rawJson = prefs.getString(_todoCacheKey);
       if (rawJson == null || rawJson.isEmpty) return;
 
       final decoded = jsonDecode(rawJson) as List<dynamic>;
@@ -809,6 +819,8 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           ? "${_auth.spaceId ?? ''}|${_auth.rawPartnerNickname ?? ''}"
           : null;
       final spaceChanged = currentSpaceKey != _boundSpaceKey;
+      final prefs = await SharedPreferences.getInstance();
+
       if (spaceChanged) {
         _boundSpaceKey = currentSpaceKey;
         _partnerInit = false;
@@ -820,6 +832,24 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         _lastPartnerNudgeTs = 0.0;
         _lastPartnerHeartbeatTs = 0.0;
         _lastHeartbeatSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+        // 记录当前空间的绑定时间基准（用于过滤绑定前的历史一次性事件信号）
+        if (_auth.hasPartner) {
+          final savedTs = prefs.getDouble(_spaceBoundTsKey);
+          if (savedTs != null && savedTs > 0) {
+            _spaceBoundTs = savedTs;
+          } else {
+            _spaceBoundTs = DateTime.now().millisecondsSinceEpoch / 1000.0;
+            await prefs.setDouble(_spaceBoundTsKey, _spaceBoundTs);
+          }
+        } else {
+          _spaceBoundTs = 0.0;
+        }
+
+        // 解绑或切换搭档时立即清空上一位的状态与贴士，并归零同步时间戳
+        widget.settings.replacePartnerStatus(null, 0.0);
+        widget.settings.replacePartnerTips(const [], 0.0);
+
         // 立刻向新空间补发一次心跳，并重连 Realtime 订阅
         _reportPresenceHeartbeat(force: true);
         if (_auth.hasPartner) {
@@ -887,6 +917,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           }
           final title = (r["title"] ?? "").toString();
 
+          // 持续状态：自定义贴士（不受 _spaceBoundTs 拦截）
           if (title == "__AEGIS_TIP_SYNC__") {
             if (ts >= latestPartnerTipTs) {
               latestPartnerTipTs = ts;
@@ -908,7 +939,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             continue;
           }
 
-          // 静默同步搭档个人状态（不弹通知、不进收件箱）
+          // 持续状态：搭档个人状态（不受 _spaceBoundTs 拦截）
           if (title == "__AEGIS_STATUS_SYNC__") {
             final rawNote = (r["note"] ?? "").toString().trim();
             debugPrint(
@@ -929,6 +960,12 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           if (title == "__AEGIS_SNAP_REQ__" || title == "__AEGIS_SNAP_RES__") {
             continue;
           }
+
+          // 仅对一次性事件信号（轻敲 / 爱心雨）跳过早于绑定时间的历史行
+          if (_spaceBoundTs > 0 && ts < _spaceBoundTs) {
+            continue;
+          }
+
           if (ts > latestPartnerNudgeTs) {
             latestPartnerNudgeTs = ts;
             latestPartnerNudgeTitle = title;
@@ -1182,9 +1219,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           widget.settings.remindBeforeMinutes,
         ));
       }
-      final prefs = await SharedPreferences.getInstance();
-      final cacheKey = "aegis_cached_todos_${_auth.userId ?? 'guest'}";
-      await prefs.setString(cacheKey, jsonEncode(all));
+      await prefs.setString(_todoCacheKey, jsonEncode(all));
     } catch (_) {}
   }
 
@@ -1522,7 +1557,8 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
                     ? Duration.zero
                     : const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                left: clampedX,
+                left: expandRight ? clampedX : null,
+                right: expandRight ? null : (size.width - clampedX - fabSize),
                 top: clampedY,
                 height: fabSize,
                 child: ListenableBuilder(
@@ -1657,9 +1693,9 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.center,
-                        children: (!_isDragging && !expandRight)
-                            ? [statusPart, fabWidget]
-                            : [fabWidget, statusPart],
+                        children: expandRight
+                            ? [fabWidget, statusPart]
+                            : [statusPart, fabWidget],
                       ),
                     );
                   },
