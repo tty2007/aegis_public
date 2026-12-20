@@ -18,7 +18,7 @@ class AppConstants {
     {
       "version": "1.0.0-beta.5",
       "date": "2026-12-20",
-      "notes": "优化了状态稳定性和配对逻辑",
+      "notes": "优化了一些问题",
     },
     {
       "version": "1.0.0-beta.3",

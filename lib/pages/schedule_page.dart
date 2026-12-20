@@ -119,6 +119,28 @@ class _SchedulePageState extends State<SchedulePage> {
     return _parseDate(m.group(1) ?? "");
   }
 
+  String _extractLocation(String note) {
+    final m = RegExp(r'\[LOC:([^\]]*)\]').firstMatch(note);
+    return (m?.group(1) ?? "").trim();
+  }
+
+  String _stripTags(String note) {
+    return note
+        .replaceAll(RegExp(r'\[[A-Z]+(?::[^\]]*)?\]'), "")
+        .replaceAll(RegExp(r'\s{2,}'), " ")
+        .trim();
+  }
+
+  String _formatDetailDate(DateTime d) {
+    const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    final weekStr = weekdays[(d.weekday - 1).clamp(0, 6)];
+    final nowYear = DateTime.now().year;
+    final datePart = d.year == nowYear
+        ? "${d.month}月${d.day}日"
+        : "${d.year}年${d.month}月${d.day}日";
+    return "$datePart（$weekStr）";
+  }
+
   String _categoryLabel(String category) {
     switch (category) {
       case "birthday":
@@ -343,6 +365,302 @@ class _SchedulePageState extends State<SchedulePage> {
       _monthDirection = delta >= 0 ? 1 : -1;
       _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + delta);
     });
+  }
+
+  Future<void> _showScheduleDetailSheet(ScheduleItem ev) async {
+    unawaited(HapticEngine.instance.lightTap());
+    final isPartner = ev["_is_partner"] == true;
+    final roleColor = isPartner ? _partnerScheduleColor : _myScheduleColor;
+    final creatorName = isPartner ? _partnerName : _myName;
+    final title = (ev["title"] ?? "").toString();
+    final catLabel = (ev["_cat_label"] ?? "").toString();
+    final timeRange = (ev["time_range"] ?? "全天").toString();
+    final rawNote = (ev["note"] ?? "").toString();
+    final location = _extractLocation(rawNote);
+    final repeatLabel = (ev["_repeat_label"] ?? "").toString();
+    final remindLabel = (ev["_remind_label"] ?? "").toString();
+    final remark = _stripTags(rawNote);
+    final dateText = "${_formatDetailDate(_selectedDay)} $timeRange";
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final sheetBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+        final subTextColor = isDark
+            ? Colors.white.withValues(alpha: 0.78)
+            : const Color(0xFF334155);
+        final iconBtnBg = isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : const Color(0xFFF1F5F9);
+        final bottomInset = MediaQuery.paddingOf(ctx).bottom;
+
+        Widget infoRow(IconData icon, String text) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(icon, size: 19, color: subTextColor),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.45,
+                      color: isDark ? Colors.white : const Color(0xFF1E293B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+          ),
+          decoration: BoxDecoration(
+            color: sheetBg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 顶部拖拽指示条
+              Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: (isDark ? Colors.white : Colors.black)
+                      .withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              // 标题栏 + 右上角编辑/关闭按钮
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 6, 16, 4),
+                child: Row(
+                  children: [
+                    const Text(
+                      "日程详情",
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (!isPartner) ...[
+                      Material(
+                        color: iconBtnBg,
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            unawaited(_openEditor(editingRow: ev));
+                          },
+                          child: const SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Icon(
+                              Icons.edit_outlined,
+                              size: 18,
+                              color: _themeBlue,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Material(
+                      color: iconBtnBg,
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.pop(ctx),
+                        child: SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 19,
+                            color: subTextColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // 中间可滚动详情内容
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(22, 14, 22, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 标题行 + 分类 + 归属标签
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 22,
+                            margin: const EdgeInsets.only(right: 10),
+                            decoration: BoxDecoration(
+                              color: roleColor,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          if (catLabel.isNotEmpty) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: BoxDecoration(
+                                color: _themeBlue.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                catLabel,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _themeBlue,
+                                ),
+                              ),
+                            ),
+                          ],
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (AuthSpaceService.instance.hasPartner) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: roleColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                creatorName,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: roleColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      infoRow(Icons.schedule_rounded, dateText),
+                      if (location.isNotEmpty)
+                        infoRow(Icons.location_on_outlined, location),
+                      if (repeatLabel.isNotEmpty)
+                        infoRow(Icons.repeat_rounded, repeatLabel),
+                      if (remindLabel.isNotEmpty)
+                        infoRow(Icons.notifications_none_rounded, remindLabel),
+                      if (remark.isNotEmpty)
+                        infoRow(Icons.notes_rounded, remark),
+                      infoRow(Icons.people_outline_rounded, "创建者：$creatorName"),
+                    ],
+                  ),
+                ),
+              ),
+              // 底部操作按钮（仅本人的日程显示删除与编辑）
+              Padding(
+                padding: EdgeInsets.fromLTRB(22, 16, 22, bottomInset + 20),
+                child: isPartner
+                    ? SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: iconBtnBg,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text(
+                      "关闭",
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                )
+                    : Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.redAccent,
+                            side: BorderSide(
+                              color:
+                              Colors.redAccent.withValues(alpha: 0.45),
+                            ),
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 18),
+                          label: const Text(
+                            "删除日程",
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            unawaited(_deleteSchedule(ev));
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _themeBlue,
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text(
+                            "编辑",
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            unawaited(_openEditor(editingRow: ev));
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openEditor({ScheduleItem? editingRow}) async {
@@ -927,9 +1245,7 @@ class _SchedulePageState extends State<SchedulePage> {
                             borderRadius: BorderRadius.circular(12),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
-                              onTap: isPartner
-                                  ? null
-                                  : () => _openEditor(editingRow: ev),
+                              onTap: () => _showScheduleDetailSheet(ev),
                               child: Padding(
                                 padding:
                                 const EdgeInsets.fromLTRB(10, 8, 4, 8),

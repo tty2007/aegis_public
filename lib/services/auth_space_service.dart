@@ -94,12 +94,14 @@ class AuthSpaceService extends ChangeNotifier {
           if (err.response?.statusCode == 401 &&
               err.requestOptions.extra["_retried401"] != true) {
             err.requestOptions.extra["_retried401"] = true;
-            final refreshed =
-            await SessionKeeper.instance.ensureValidSession(forceRefresh: true);
+            final refreshed = await SessionKeeper.instance
+                .ensureValidSession(forceRefresh: true);
             if (refreshed && accessToken != null && accessToken!.isNotEmpty) {
-              err.requestOptions.headers["Authorization"] = "Bearer $accessToken";
+              err.requestOptions.headers["Authorization"] =
+              "Bearer $accessToken";
               try {
-                final retryResp = await _cachedRestDio!.fetch(err.requestOptions);
+                final retryResp =
+                await _cachedRestDio!.fetch(err.requestOptions);
                 return handler.resolve(retryResp);
               } catch (_) {}
             }
@@ -264,13 +266,18 @@ class AuthSpaceService extends ChangeNotifier {
     if (userEmail != null) await _prefs.setString("auth_user_email", userEmail!);
   }
 
-  /// 首次注册时自动创建个人档案与独立空间
+  /// 首次注册时自动创建个人档案与独立空间（带 8 位邀请码及 24 小时有效期）
   Future<void> _ensureProfileAndPersonalSpace(String displayName) async {
-    final code = _generate6DigitCode();
+    final code = _generateSecureInviteCode();
+    final expiresAt = DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 24))
+        .toIso8601String();
 
     final spaceResp =
     await _restDio(prefer: "return=representation").post("/spaces", data: {
       "invite_code": code,
+      "invite_expires_at": expiresAt,
       "created_by": userId,
     });
     final spaceRow = (spaceResp.data as List).first as Map<String, dynamic>;
@@ -425,76 +432,41 @@ class AuthSpaceService extends ChangeNotifier {
     }
   }
 
-  /// 输入 6 位邀请码加入对方空间（精简为 4 步必要请求，同时同步目标空间关系类型）
+  /// 通过服务端防爆破 RPC 校验邀请码并加入对方空间
   Future<void> joinSpaceByCode(String rawCode) async {
     final code = rawCode.trim().toUpperCase();
-    if (code.length != 6) throw "请输入完整的 6 位邀请码";
+    if (code.length < 6) throw "请输入完整的邀请码";
     if (code == inviteCode) throw "你已经在这个空间里啦";
 
     try {
-      final dio = _restDio();
-
-      // 1. 校验邀请码并获取目标 space_id 与关系类型
-      final spResp = await dio.get(
-        "/spaces",
-        queryParameters: {
-          "invite_code": "eq.$code",
-          "select": "id,invite_code,relation_type",
-        },
+      final resp = await _restDio().post(
+        "/rpc/join_space_by_invite_code",
+        data: {"p_code": code},
       );
-      final spList = spResp.data is List ? spResp.data as List : const [];
-      if (spList.isEmpty) {
-        throw "邀请码无效或已失效，请核对后重试";
+
+      final data = resp.data is Map ? resp.data as Map : const {};
+      if (data["ok"] != true) {
+        final msg = (data["message"] ?? "邀请码无效或已过期，请核对后重试").toString();
+        throw msg;
       }
-      final spRow = spList.first as Map;
-      final targetSpaceId = spRow["id"].toString();
+
+      final targetSpaceId = data["space_id"]?.toString();
       final targetRelation =
-      (spRow["relation_type"] ?? "study").toString().trim();
-
-      // 2. 一次性获取成员数量与搭档昵称
-      final membersResp = await dio.get(
-        "/profiles",
-        queryParameters: {
-          "space_id": "eq.$targetSpaceId",
-          "select": "id,nickname",
-        },
-      );
-      final members =
-      membersResp.data is List ? membersResp.data as List : const [];
-      if (members.length >= 2) {
-        throw "该空间已满员（双人上限）";
-      }
-
-      String? foundPartnerId;
-      String? foundPartnerName;
-      for (final m in members) {
-        if (m is Map && m["id"].toString() != userId) {
-          foundPartnerId = m["id"].toString();
-          final pName = (m["nickname"] ?? "").toString().trim();
-          foundPartnerName = pName.isNotEmpty ? pName : "搭档";
-          break;
-        }
-      }
-
-      // 3. 切换个人档案到目标空间
-      await _restDio(prefer: "return=minimal").patch(
-        "/profiles",
-        queryParameters: {"id": "eq.$userId"},
-        data: {"space_id": targetSpaceId},
-      );
-
-      // 4. 完整迁移本人待办与日程
-      await _migrateMyItemsToSpace(targetSpaceId);
+      (data["relation_type"] ?? "study").toString().trim();
+      final foundPartnerId = data["partner_id"]?.toString();
+      final foundPartnerName =
+      (data["partner_nickname"] ?? "搭档").toString().trim();
 
       if (foundPartnerId != partnerId) {
         partnerRemark = null;
         await _prefs.remove("auth_partner_remark");
       }
       spaceId = targetSpaceId;
-      inviteCode = code;
+      inviteCode = null; // 已用完即焚
       relationType = targetRelation.isNotEmpty ? targetRelation : "study";
       partnerId = foundPartnerId;
-      rawPartnerNickname = foundPartnerName;
+      rawPartnerNickname =
+      foundPartnerName.isNotEmpty ? foundPartnerName : "搭档";
       await _persistSpaceCache();
       notifyListeners();
     } on DioException catch (e) {
@@ -507,12 +479,17 @@ class AuthSpaceService extends ChangeNotifier {
     if (!isLoggedIn || !hasPartner) return;
 
     try {
-      final newCode = _generate6DigitCode();
+      final newCode = _generateSecureInviteCode();
+      final expiresAt = DateTime.now()
+          .toUtc()
+          .add(const Duration(hours: 24))
+          .toIso8601String();
 
       // 1. 创建新的独立个人空间
-      final spaceResp =
-      await _restDio(prefer: "return=representation").post("/spaces", data: {
+      final spaceResp = await _restDio(prefer: "return=representation")
+          .post("/spaces", data: {
         "invite_code": newCode,
+        "invite_expires_at": expiresAt,
         "created_by": userId,
       });
       final spaceList =
@@ -611,15 +588,16 @@ class AuthSpaceService extends ChangeNotifier {
 
   /// 生成用于微信/QQ发送的配对口令（仅含昵称与邀请码，不含邮箱）
   String buildSharePassphrase() {
-    final code = inviteCode ?? "------";
+    final code = inviteCode ?? "--------";
     final name = (nickname ?? "").trim().isNotEmpty ? nickname!.trim() : "我";
     return "我正在用 Aegis 记录日常与待办，复制整段话并打开 App，即可与「$name」绑定双人空间：#$code#";
   }
 
-  /// 从剪贴板文本中提取 #XXXXXX# 格式的 6 位邀请码
+  /// 从剪贴板文本中提取 #XXXXXX# 或 #XXXXXXXX# 格式的邀请码（兼容 6 位与 8 位）
   String? extractCodeFromClipboard(String? clipText) {
     if (clipText == null || clipText.isEmpty) return null;
-    final match = RegExp(r'#([A-Z0-9]{6})#').firstMatch(clipText.toUpperCase());
+    final match =
+    RegExp(r'#([A-Z0-9]{6,8})#').firstMatch(clipText.toUpperCase());
     if (match == null) return null;
     final code = match.group(1)!;
     if (code == inviteCode || code == lastIgnoredClipCode) return null;
@@ -703,6 +681,8 @@ class AuthSpaceService extends ChangeNotifier {
     if (spaceId != null) await _prefs.setString("auth_space_id", spaceId!);
     if (inviteCode != null) {
       await _prefs.setString("auth_invite_code", inviteCode!);
+    } else {
+      await _prefs.remove("auth_invite_code");
     }
     await _prefs.setString("auth_space_relation", relationType);
     if (partnerId != null) {
@@ -717,10 +697,12 @@ class AuthSpaceService extends ChangeNotifier {
     }
   }
 
-  String _generate6DigitCode() {
+  /// 生成 8 位不易混淆的随机邀请码（去掉 0/O/1/I）
+  String _generateSecureInviteCode({int length = 8}) {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     final rand = Random.secure();
-    return List.generate(6, (_) => chars[rand.nextInt(chars.length)]).join();
+    return List.generate(length, (_) => chars[rand.nextInt(chars.length)])
+        .join();
   }
 
   String _parseAuthError(DioException e) {
