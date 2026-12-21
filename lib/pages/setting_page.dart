@@ -8,6 +8,7 @@ import '../services/notification_service.dart';
 import '../widgets/fluent_motion.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
+import '../widgets/aegis_date_time_picker.dart';
 
 class SettingPage extends StatefulWidget {
   final AppSettings settings;
@@ -34,8 +35,9 @@ class _SettingPageState extends State<SettingPage> {
 
   Future<void> _pickDndTime({required bool isStart}) async {
     HapticFeedback.selectionClick();
-    final picked = await showTimePicker(
-      context: context,
+    final picked = await showAegisTimePicker(
+      context,
+      title: isStart ? "免打扰开始时间" : "免打扰结束时间",
       initialTime: isStart ? widget.settings.dndStart : widget.settings.dndEnd,
     );
     if (picked == null || !mounted) return;
@@ -957,13 +959,27 @@ class _SettingPageState extends State<SettingPage> {
                                   ],
                                 ),
                               ),
-                              SpringPressWrapper(
-                                pressedScale: 0.95,
-                                child: SciFiButton(
-                                  text: _checking ? "检测中" : "检查更新",
-                                  icon: Icons.system_update_alt_rounded,
-                                  isPrimary: true,
-                                  onPressed: _handleCheckUpdate,
+                              ValueListenableBuilder<bool>(
+                                valueListenable: GiteeUpdater.hasUpdate,
+                                builder: (context, hasUpdate, _) => Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    SpringPressWrapper(
+                                      pressedScale: 0.95,
+                                      child: SciFiButton(
+                                        text: _checking ? "检测中" : "检查更新",
+                                        icon: Icons.system_update_alt_rounded,
+                                        isPrimary: true,
+                                        onPressed: _handleCheckUpdate,
+                                      ),
+                                    ),
+                                    if (hasUpdate && !_checking)
+                                      const Positioned(
+                                        right: -3,
+                                        top: -3,
+                                        child: PulsingDot(size: 9),
+                                      ),
+                                  ],
                                 ),
                               ),
                             ],

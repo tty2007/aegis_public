@@ -62,6 +62,16 @@ class _PomodoroPageState extends State<PomodoroPage>
     reverseCurve: Curves.easeInOutCubic,
   );
 
+  // 时光倒流重置动画控制器
+  late final AnimationController _rewindCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  double _rewindFromSecs = 0;
+  int _rewindTargetTotal = 0;
+  bool _isRewinding = false;
+  double _resetIconTurns = 0.0;
+
   @override
   void initState() {
     super.initState();
@@ -91,8 +101,9 @@ class _PomodoroPageState extends State<PomodoroPage>
         'SystemChrome.setEnabledSystemUIOverlays',
         SystemUiOverlay.values.map((e) => e.toString()).toList(),
       );
-      // 通过标准方法通道通知原生层开关 FLAG_KEEP_SCREEN_ON（兼容无插件环境）
-      const MethodChannel('aegis/wakelock').invokeMethod('toggle', shouldKeepOn).catchError((_) {});
+      const MethodChannel('aegis/wakelock')
+          .invokeMethod('toggle', shouldKeepOn)
+          .catchError((_) {});
     } catch (_) {}
   }
 
@@ -159,7 +170,9 @@ class _PomodoroPageState extends State<PomodoroPage>
     _timer?.cancel();
     _flipDebounceTimer?.cancel();
     _accelSub?.cancel();
-    const MethodChannel('aegis/wakelock').invokeMethod('toggle', false).catchError((_) {});
+    const MethodChannel('aegis/wakelock')
+        .invokeMethod('toggle', false)
+        .catchError((_) {});
     if (_isFullscreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -168,6 +181,7 @@ class _PomodoroPageState extends State<PomodoroPage>
     _auroraCtrl.dispose();
     _rippleCtrl.dispose();
     _handCtrl.dispose();
+    _rewindCtrl.dispose();
     super.dispose();
   }
 
@@ -176,6 +190,7 @@ class _PomodoroPageState extends State<PomodoroPage>
   }
 
   Future<void> _toggleStartPause() async {
+    if (_isRewinding) return;
     if (widget.settings.pomodoroVibrate) {
       HapticFeedback.lightImpact();
     }
@@ -187,8 +202,9 @@ class _PomodoroPageState extends State<PomodoroPage>
   }
 
   void _startTimer({bool fromFlip = false}) {
-    if (_isRunning) return;
-    _endTime = DateTime.now().add(Duration(milliseconds: (_remainSecs * 1000).round()));
+    if (_isRunning || _isRewinding) return;
+    _endTime =
+        DateTime.now().add(Duration(milliseconds: (_remainSecs * 1000).round()));
     _pulseCtrl.repeat(reverse: true);
     _auroraCtrl.repeat();
     _handCtrl.forward();
@@ -229,24 +245,83 @@ class _PomodoroPageState extends State<PomodoroPage>
   }
 
   void _resetTimer() {
+    if (_isRewinding) return;
     if (widget.settings.pomodoroVibrate) {
       HapticFeedback.selectionClick();
     }
+
+    setState(() => _resetIconTurns -= 1.0);
+
     _timer?.cancel();
     _pulseCtrl.stop();
     _pulseCtrl.animateTo(0.0, duration: const Duration(milliseconds: 300));
     _auroraCtrl.stop();
     _auroraCtrl.reset();
-    _handCtrl.reverse();
+
+    final targetTotal = widget.settings.pomodoroFocusMins * 60;
+    final currentRemain = _isRunning && _endTime != null
+        ? (_endTime!.difference(DateTime.now()).inMilliseconds / 1000.0)
+        .clamp(0.0, _totalSecs.toDouble())
+        : _remainSecs;
+
+    // 已经在初始满值状态，直接归位即可
+    if (!_isRestPhase && (currentRemain - targetTotal).abs() < 0.05) {
+      _handCtrl.reverse();
+      setState(() {
+        _isRunning = false;
+        _endTime = null;
+        _totalSecs = targetTotal;
+        _remainSecs = targetTotal.toDouble();
+      });
+      _notifyStateChanged();
+      unawaited(_updateKeepScreenOn());
+      return;
+    }
+
+    _rewindFromSecs = currentRemain;
+    _rewindTargetTotal = targetTotal;
+    _isRewinding = true;
+
+    // 倒流期间保持指针展开，让用户清晰看到指针逆时针退回起点
+    _handCtrl.value = 1.0;
+
     setState(() {
       _isRunning = false;
-      _isRestPhase = false;
       _endTime = null;
-      _totalSecs = widget.settings.pomodoroFocusMins * 60;
-      _remainSecs = _totalSecs.toDouble();
+      _isRestPhase = false;
+      _totalSecs = targetTotal;
+      _remainSecs = currentRemain.clamp(0.0, targetTotal.toDouble());
     });
     _notifyStateChanged();
     unawaited(_updateKeepScreenOn());
+
+    void onTick() {
+      if (!mounted) return;
+      final t = Curves.easeInOutCubic.transform(_rewindCtrl.value);
+      setState(() {
+        _remainSecs =
+            _rewindFromSecs + (_rewindTargetTotal - _rewindFromSecs) * t;
+      });
+      _notifyStateChanged();
+    }
+
+    _rewindCtrl
+      ..reset()
+      ..addListener(onTick);
+
+    _rewindCtrl.forward().whenComplete(() {
+      _rewindCtrl.removeListener(onTick);
+      if (!mounted) return;
+      _isRewinding = false;
+      _handCtrl.reverse();
+      setState(() {
+        _remainSecs = _rewindTargetTotal.toDouble();
+      });
+      _notifyStateChanged();
+      if (widget.settings.pomodoroVibrate) {
+        HapticFeedback.lightImpact();
+      }
+    });
   }
 
   Future<void> _onPhaseFinished() async {
@@ -256,7 +331,6 @@ class _PomodoroPageState extends State<PomodoroPage>
     _auroraCtrl.stop();
     _handCtrl.reverse();
 
-    // 关联「提示音」与「震动反馈」设置
     if (widget.settings.pomodoroSound) {
       unawaited(SystemSound.play(SystemSoundType.alert));
     }
@@ -335,6 +409,7 @@ class _PomodoroPageState extends State<PomodoroPage>
               getRemainSecs: () => _remainSecs,
               getTotalSecs: () => _totalSecs,
               getIsRunning: () => _isRunning,
+              getIsRewinding: () => _isRewinding,
               getIsRestPhase: () => _isRestPhase,
               getTargetTimeText: _formatTargetTime,
               onToggleStartPause: _toggleStartPause,
@@ -363,7 +438,7 @@ class _PomodoroPageState extends State<PomodoroPage>
     final nf = focusMins.clamp(1, 180);
     final nr = restMins.clamp(1, 60);
     widget.settings.setPomodoroDurations(nf, nr);
-    if (!_isRunning) {
+    if (!_isRunning && !_isRewinding) {
       setState(() {
         _endTime = null;
         _totalSecs = (_isRestPhase ? nr : nf) * 60;
@@ -390,7 +465,8 @@ class _PomodoroPageState extends State<PomodoroPage>
         : widget.settings.pomodoroRestMins;
     final maxVal = isFocus ? 180 : 60;
     final ctrl = TextEditingController(text: currentVal.toString());
-    ctrl.selection = TextSelection(baseOffset: 0, extentOffset: ctrl.text.length);
+    ctrl.selection =
+        TextSelection(baseOffset: 0, extentOffset: ctrl.text.length);
 
     final result = await showDialog<int>(
       context: context,
@@ -426,7 +502,8 @@ class _PomodoroPageState extends State<PomodoroPage>
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
               ),
               const SizedBox(height: 8),
@@ -434,7 +511,11 @@ class _PomodoroPageState extends State<PomodoroPage>
                 "支持输入 1 ~ $maxVal 分钟",
                 style: TextStyle(
                   fontSize: 12,
-                  color: Theme.of(ctx).textTheme.bodySmall?.color?.withValues(alpha: 0.7),
+                  color: Theme.of(ctx)
+                      .textTheme
+                      .bodySmall
+                      ?.color
+                      ?.withValues(alpha: 0.7),
                 ),
               ),
             ],
@@ -490,7 +571,8 @@ class _PomodoroPageState extends State<PomodoroPage>
             child: StaggeredEntrance(
               index: 0,
               child: GlassCard(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 10, vertical: 10),
                 child: Row(
                   children: [
                     Expanded(
@@ -501,7 +583,8 @@ class _PomodoroPageState extends State<PomodoroPage>
                           val: widget.settings.pomodoroFocusMins,
                           onMinus: () => _adjustDuration(-5, 0),
                           onPlus: () => _adjustDuration(5, 0),
-                          onTapValue: () => _showDurationInputDialog(isFocus: true),
+                          onTapValue: () =>
+                              _showDurationInputDialog(isFocus: true),
                         ),
                       ),
                     ),
@@ -509,7 +592,8 @@ class _PomodoroPageState extends State<PomodoroPage>
                       width: 1,
                       height: 24,
                       margin: const EdgeInsets.symmetric(horizontal: 6),
-                      color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
+                      color: (isDark ? Colors.white : Colors.black)
+                          .withValues(alpha: 0.10),
                     ),
                     Expanded(
                       child: FittedBox(
@@ -519,7 +603,8 @@ class _PomodoroPageState extends State<PomodoroPage>
                           val: widget.settings.pomodoroRestMins,
                           onMinus: () => _adjustDuration(0, -1),
                           onPlus: () => _adjustDuration(0, 1),
-                          onTapValue: () => _showDurationInputDialog(isFocus: false),
+                          onTapValue: () =>
+                              _showDurationInputDialog(isFocus: false),
                         ),
                       ),
                     ),
@@ -529,7 +614,6 @@ class _PomodoroPageState extends State<PomodoroPage>
             ),
           ),
         ),
-
         StaggeredEntrance(
           index: 1,
           child: GlassCard(
@@ -556,22 +640,40 @@ class _PomodoroPageState extends State<PomodoroPage>
                   runSpacing: 10,
                   children: [
                     SpringPressWrapper(
-                      child: SciFiButton(
-                        text: _isRunning
-                            ? "暂停"
-                            : (_isRestPhase ? "开始休息" : "开始专注"),
-                        icon: _isRunning
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        isPrimary: true,
-                        onPressed: _toggleStartPause,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        transitionBuilder: (child, anim) => ScaleTransition(
+                          scale: Tween<double>(begin: 0.92, end: 1.0).animate(
+                            CurvedAnimation(
+                              parent: anim,
+                              curve: Curves.easeOutCubic,
+                            ),
+                          ),
+                          child: FadeTransition(opacity: anim, child: child),
+                        ),
+                        child: SciFiButton(
+                          key: ValueKey<String>("$_isRunning-$_isRestPhase"),
+                          text: _isRunning
+                              ? "暂停"
+                              : (_isRestPhase ? "开始休息" : "开始专注"),
+                          icon: _isRunning
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          isPrimary: true,
+                          onPressed: _toggleStartPause,
+                        ),
                       ),
                     ),
                     SpringPressWrapper(
-                      child: SciFiButton(
-                        text: "重置计时",
-                        icon: Icons.refresh_rounded,
-                        onPressed: _resetTimer,
+                      child: AnimatedRotation(
+                        turns: _resetIconTurns,
+                        duration: const Duration(milliseconds: 520),
+                        curve: Curves.easeOutCubic,
+                        child: SciFiButton(
+                          text: "重置计时",
+                          icon: Icons.refresh_rounded,
+                          onPressed: _resetTimer,
+                        ),
                       ),
                     ),
                     AnimatedSize(
@@ -688,7 +790,8 @@ class _PomodoroPageState extends State<PomodoroPage>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        Text(label,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
         const SizedBox(width: 6),
         SpringPressWrapper(
           pressedScale: 0.88,
@@ -722,7 +825,8 @@ class _PomodoroPageState extends State<PomodoroPage>
             ),
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
-              transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
               child: Text(
                 "$val 分钟",
                 key: ValueKey<int>(val),
@@ -765,6 +869,7 @@ class _ZenFullscreenOverlay extends StatefulWidget {
   final double Function() getRemainSecs;
   final int Function() getTotalSecs;
   final bool Function() getIsRunning;
+  final bool Function() getIsRewinding;
   final bool Function() getIsRestPhase;
   final String Function() getTargetTimeText;
   final Future<void> Function() onToggleStartPause;
@@ -777,6 +882,7 @@ class _ZenFullscreenOverlay extends StatefulWidget {
     required this.getRemainSecs,
     required this.getTotalSecs,
     required this.getIsRunning,
+    required this.getIsRewinding,
     required this.getIsRestPhase,
     required this.getTargetTimeText,
     required this.onToggleStartPause,
@@ -831,6 +937,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
   void _syncZenAnimationState() {
     if (!mounted) return;
     final running = widget.getIsRunning();
+    final rewinding = widget.getIsRewinding();
     if (running) {
       if (!_zenPulseCtrl.isAnimating) {
         _zenPulseCtrl.repeat(reverse: true);
@@ -840,10 +947,20 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
           _zenHandCtrl.status != AnimationStatus.forward) {
         _zenHandCtrl.forward();
       }
+    } else if (rewinding) {
+      if (_zenPulseCtrl.isAnimating) {
+        _zenPulseCtrl.stop();
+        _zenPulseCtrl.animateTo(0.0,
+            duration: const Duration(milliseconds: 300));
+        _zenAuroraCtrl.stop();
+      }
+      // 倒流期间保持全屏指针可见
+      _zenHandCtrl.value = 1.0;
     } else {
       if (_zenPulseCtrl.isAnimating) {
         _zenPulseCtrl.stop();
-        _zenPulseCtrl.animateTo(0.0, duration: const Duration(milliseconds: 300));
+        _zenPulseCtrl.animateTo(0.0,
+            duration: const Duration(milliseconds: 300));
         _zenAuroraCtrl.stop();
       }
       if (_zenHandCtrl.status != AnimationStatus.dismissed &&
@@ -899,7 +1016,9 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
     final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
     final fgColor = emphasize
         ? accent
-        : (isDark ? Colors.white.withValues(alpha: 0.86) : const Color(0xFF334155));
+        : (isDark
+        ? Colors.white.withValues(alpha: 0.86)
+        : const Color(0xFF334155));
 
     return SpringPressWrapper(
       onTap: () {
@@ -917,7 +1036,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
           border: Border.all(
             color: emphasize
                 ? accent.withValues(alpha: 0.42)
-                : (isDark ? Colors.white : const Color(0xFF0F172A)).withValues(alpha: 0.16),
+                : (isDark ? Colors.white : const Color(0xFF0F172A))
+                .withValues(alpha: 0.16),
             width: 1.0,
           ),
         ),
@@ -1001,7 +1121,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
             ? ThemeData(brightness: Brightness.dark, useMaterial3: true)
             : ThemeData(brightness: Brightness.light, useMaterial3: true),
         child: Scaffold(
-          backgroundColor: isDark ? const Color(0xFF04070F) : const Color(0xFFF1F7FF),
+          backgroundColor:
+          isDark ? const Color(0xFF04070F) : const Color(0xFFF1F7FF),
           body: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _wakeControls,
@@ -1014,7 +1135,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                       final isRunning = widget.getIsRunning();
                       final p = isRunning ? _zenPulseAnim.value : 0.0;
                       final centerAlpha = isRunning
-                          ? ((isDark ? 0.14 : 0.09) + p * (isDark ? 0.20 : 0.12))
+                          ? ((isDark ? 0.14 : 0.09) +
+                          p * (isDark ? 0.20 : 0.12))
                           : 0.0;
                       return DecoratedBox(
                         decoration: BoxDecoration(
@@ -1035,7 +1157,6 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                     },
                   ),
                 ),
-
                 SafeArea(
                   child: ValueListenableBuilder<int>(
                     valueListenable: widget.tickNotifier,
@@ -1059,7 +1180,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                                       constraints.maxHeight - 64.0,
                                       constraints.maxWidth - 64.0,
                                     );
-                                    final dialDiameter = maxDial.clamp(210.0, 326.0);
+                                    final dialDiameter =
+                                    maxDial.clamp(210.0, 326.0);
                                     return _ChronographDialView(
                                       remainSecs: widget.getRemainSecs(),
                                       totalSecs: widget.getTotalSecs(),
@@ -1108,7 +1230,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                                     constraints.maxWidth * 0.74,
                                     constraints.maxHeight - 64.0,
                                   );
-                                  final dialDiameter = maxDial.clamp(236.0, 326.0);
+                                  final dialDiameter =
+                                  maxDial.clamp(236.0, 326.0);
                                   return _ChronographDialView(
                                     remainSecs: widget.getRemainSecs(),
                                     totalSecs: widget.getTotalSecs(),
@@ -1186,7 +1309,8 @@ class _ChronographDialView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = overrideDark ?? (Theme.of(context).brightness == Brightness.dark);
+    final isDark =
+        overrideDark ?? (Theme.of(context).brightness == Brightness.dark);
     final scaleFactor = dialDiameter / 256.0;
     final outerBoxSize = dialDiameter + (isZenFullscreen ? 64.0 : 28.0);
 
@@ -1208,7 +1332,8 @@ class _ChronographDialView extends StatelessWidget {
         final scaleAmp = isZenFullscreen ? 0.048 : 0.024;
         final breatheScale = 1.0 + p * scaleAmp;
         final glowAlpha = isRunning
-            ? ((isZenFullscreen ? 0.24 : 0.15) + p * (isZenFullscreen ? 0.28 : 0.16))
+            ? ((isZenFullscreen ? 0.24 : 0.15) +
+            p * (isZenFullscreen ? 0.28 : 0.16))
             : 0.0;
         final rippleVal = rippleCtrl.value;
         final handProgress = handAnim.value;
@@ -1238,7 +1363,6 @@ class _ChronographDialView extends StatelessWidget {
                     ),
                   ),
                 ),
-
               if (isRunning && isZenFullscreen)
                 Transform.scale(
                   scale: 1.02 + p * 0.11,
@@ -1248,13 +1372,13 @@ class _ChronographDialView extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: accentColor.withValues(alpha: (1.0 - p * 0.72) * 0.26),
+                        color:
+                        accentColor.withValues(alpha: (1.0 - p * 0.72) * 0.26),
                         width: 1.2,
                       ),
                     ),
                   ),
                 ),
-
               if (isRunning)
                 Transform.scale(
                   scale: 1.0 + p * (isZenFullscreen ? 0.075 : 0.052),
@@ -1265,14 +1389,14 @@ class _ChronographDialView extends StatelessWidget {
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: accentColor.withValues(
-                          alpha: (1.0 - p * 0.55) * (isZenFullscreen ? 0.42 : 0.24),
+                          alpha: (1.0 - p * 0.55) *
+                              (isZenFullscreen ? 0.42 : 0.24),
                         ),
                         width: isZenFullscreen ? 1.6 : 1.3,
                       ),
                     ),
                   ),
                 ),
-
               AnimatedOpacity(
                 duration: const Duration(milliseconds: 420),
                 opacity: isRunning ? 1.0 : 0.0,
@@ -1287,7 +1411,8 @@ class _ChronographDialView extends StatelessWidget {
                         colors: isRestPhase
                             ? [
                           const Color(0xFFA78BFA).withValues(alpha: 0.0),
-                          const Color(0xFFA78BFA).withValues(alpha: 0.28 + p * 0.14),
+                          const Color(0xFFA78BFA)
+                              .withValues(alpha: 0.28 + p * 0.14),
                           const Color(0xFFF472B6).withValues(alpha: 0.18),
                           const Color(0xFFA78BFA).withValues(alpha: 0.0),
                         ]
@@ -1302,7 +1427,6 @@ class _ChronographDialView extends StatelessWidget {
                   ),
                 ),
               ),
-
               Transform.scale(
                 scale: breatheScale,
                 child: Container(
@@ -1468,7 +1592,8 @@ class _RollingDigit extends StatelessWidget {
             final isIncoming = child.key == ValueKey<String>(digit);
             final offsetTween = isIncoming
                 ? Tween<Offset>(begin: const Offset(0, 0.55), end: Offset.zero)
-                : Tween<Offset>(begin: const Offset(0, -0.55), end: Offset.zero);
+                : Tween<Offset>(
+                begin: const Offset(0, -0.55), end: Offset.zero);
             return FadeTransition(
               opacity: anim,
               child: SlideTransition(
@@ -1519,8 +1644,10 @@ class _ChronographPainter extends CustomPainter {
     final rTrack = rOuter - 20;
     final rInner = rOuter - 35;
 
-    final primaryColor = isRest ? const Color(0xFFA78BFA) : const Color(0xFF0284C7);
-    final brightColor = isRest ? const Color(0xFFDDD6FE) : const Color(0xFF38BDF8);
+    final primaryColor =
+    isRest ? const Color(0xFFA78BFA) : const Color(0xFF0284C7);
+    final brightColor =
+    isRest ? const Color(0xFFDDD6FE) : const Color(0xFF38BDF8);
     final outerRect = Rect.fromCircle(center: center, radius: rOuter);
 
     final dialBgShader = RadialGradient(
@@ -1578,7 +1705,8 @@ class _ChronographPainter extends CustomPainter {
       center,
       rBezelInner,
       Paint()
-        ..color = (dark ? Colors.white : const Color(0xFF0F172A)).withValues(alpha: 0.06)
+        ..color = (dark ? Colors.white : const Color(0xFF0F172A))
+            .withValues(alpha: 0.06)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8,
     );
@@ -1623,8 +1751,10 @@ class _ChronographPainter extends CustomPainter {
         );
 
         final tickColor = isPassed
-            ? (dark ? Colors.white : Colors.black).withValues(alpha: isMajor ? 0.16 : 0.07)
-            : (dark ? Colors.white : Colors.black).withValues(alpha: isMajor ? 0.52 : 0.22);
+            ? (dark ? Colors.white : Colors.black)
+            .withValues(alpha: isMajor ? 0.16 : 0.07)
+            : (dark ? Colors.white : Colors.black)
+            .withValues(alpha: isMajor ? 0.52 : 0.22);
 
         canvas.drawLine(
           p1,
@@ -1697,7 +1827,9 @@ class _ChronographPainter extends CustomPainter {
       canvas.drawCircle(
         headPos,
         isRunning ? (7.2 + pulseValue * 2.0) : 5.2,
-        Paint()..color = brightColor.withValues(alpha: isRunning ? (0.36 + pulseValue * 0.18) : 0.20),
+        Paint()
+          ..color = brightColor.withValues(
+              alpha: isRunning ? (0.36 + pulseValue * 0.18) : 0.20),
       );
       canvas.drawCircle(
         headPos,
@@ -1710,7 +1842,8 @@ class _ChronographPainter extends CustomPainter {
       center,
       rInner,
       Paint()
-        ..color = (dark ? Colors.white : const Color(0xFF0F172A)).withValues(alpha: 0.08)
+        ..color = (dark ? Colors.white : const Color(0xFF0F172A))
+            .withValues(alpha: 0.08)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0,
     );
@@ -1718,7 +1851,8 @@ class _ChronographPainter extends CustomPainter {
       center,
       rInner - 3.5,
       Paint()
-        ..color = (dark ? Colors.white : const Color(0xFF0F172A)).withValues(alpha: 0.04)
+        ..color = (dark ? Colors.white : const Color(0xFF0F172A))
+            .withValues(alpha: 0.04)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.7,
     );
@@ -1793,7 +1927,8 @@ class _ChronographPainter extends CustomPainter {
     return path;
   }
 
-  void _drawOrbitalBezelPointer(Canvas canvas, Offset center, double rInner, double t) {
+  void _drawOrbitalBezelPointer(
+      Canvas canvas, Offset center, double rInner, double t) {
     final rad = (sweepDeg - 90.0) * math.pi / 180.0;
     final dir = Offset(math.cos(rad), math.sin(rad));
     final perp = Offset(-math.sin(rad), math.cos(rad));
@@ -1811,7 +1946,8 @@ class _ChronographPainter extends CustomPainter {
     if (trailSweep > 0.015) {
       final trailRadius = rInner + 2.0 * t;
       final startAng = rad - trailSweep;
-      final boundingRect = Rect.fromCircle(center: center, radius: trailRadius + 6);
+      final boundingRect =
+      Rect.fromCircle(center: center, radius: trailRadius + 6);
 
       final bloomPath = _buildTaperedRibbonPath(
         center: center,
@@ -1886,7 +2022,9 @@ class _ChronographPainter extends CustomPainter {
     canvas.drawCircle(
       midCenter,
       (6.5 + pulseValue * 1.6) * t,
-      Paint()..color = tipGlowColor.withValues(alpha: (0.32 + pulseValue * 0.16) * alpha),
+      Paint()
+        ..color =
+        tipGlowColor.withValues(alpha: (0.32 + pulseValue * 0.16) * alpha),
     );
     canvas.drawCircle(
       midCenter,

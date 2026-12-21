@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../core/app_settings.dart';
 import '../services/auth_space_service.dart';
@@ -223,6 +224,10 @@ class _SchedulePageState extends State<SchedulePage> {
     final t = DateTime(target.year, target.month, target.day);
     if (t.isBefore(o)) return false;
 
+    // 跳过已单独删除的重复实例
+    final tStr = _fmtDate(t);
+    if (note.contains("[EXDATE:$tStr]")) return false;
+
     final until = _extractUntilDate(note);
     if (until != null && t.isAfter(until)) return false;
 
@@ -382,13 +387,27 @@ class _SchedulePageState extends State<SchedulePage> {
     final remark = _stripTags(rawNote);
     final dateText = "${_formatDetailDate(_selectedDay)} $timeRange";
 
-    await showModalBottomSheet<void>(
+    await showGeneralDialog<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
+      barrierDismissible: true,
+      barrierLabel: "关闭",
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 320),
+      pageBuilder: (ctx, anim, secondAnim) => const SizedBox.shrink(),
+      transitionBuilder: (ctx, anim, secondAnim, _) {
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        final blurSigma = curved.value * 8.0;
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final sheetBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+        final sheetBg = isDark
+            ? const Color(0xFF1E293B).withValues(alpha: 0.90)
+            : Colors.white.withValues(alpha: 0.88);
+        final borderColor = isDark
+            ? Colors.white.withValues(alpha: 0.14)
+            : Colors.white.withValues(alpha: 0.65);
         final subTextColor = isDark
             ? Colors.white.withValues(alpha: 0.78)
             : const Color(0xFF334155);
@@ -423,241 +442,339 @@ class _SchedulePageState extends State<SchedulePage> {
           );
         }
 
-        return Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
-          ),
-          decoration: BoxDecoration(
-            color: sheetBg,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 顶部拖拽指示条
-              Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 6),
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: (isDark ? Colors.white : Colors.black)
-                      .withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              // 标题栏 + 右上角编辑/关闭按钮
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 6, 16, 4),
-                child: Row(
-                  children: [
-                    const Text(
-                      "日程详情",
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                      ),
+        return Stack(
+          alignment: Alignment.bottomCenter,
+          children: [
+            // 背景模糊与遮罩随动画同步渐显
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(
+                    sigmaX: blurSigma,
+                    sigmaY: blurSigma,
+                  ),
+                  child: ColoredBox(
+                    color: Colors.black.withValues(
+                      alpha: (isDark ? 0.45 : 0.28) * curved.value,
                     ),
-                    const Spacer(),
-                    if (!isPartner) ...[
-                      Material(
-                        color: iconBtnBg,
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            unawaited(_openEditor(editingRow: ev));
-                          },
-                          child: const SizedBox(
-                            width: 36,
-                            height: 36,
-                            child: Icon(
-                              Icons.edit_outlined,
-                              size: 18,
-                              color: _themeBlue,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Material(
-                      color: iconBtnBg,
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => Navigator.pop(ctx),
-                        child: SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: Icon(
-                            Icons.close_rounded,
-                            size: 19,
-                            color: subTextColor,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // 中间可滚动详情内容
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(22, 14, 22, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 标题行 + 分类 + 归属标签
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 4,
-                            height: 22,
-                            margin: const EdgeInsets.only(right: 10),
-                            decoration: BoxDecoration(
-                              color: roleColor,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          if (catLabel.isNotEmpty) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              margin: const EdgeInsets.only(right: 8),
-                              decoration: BoxDecoration(
-                                color: _themeBlue.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                catLabel,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: _themeBlue,
-                                ),
-                              ),
-                            ),
-                          ],
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          if (AuthSpaceService.instance.hasPartner) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: roleColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                creatorName,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: roleColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      infoRow(Icons.schedule_rounded, dateText),
-                      if (location.isNotEmpty)
-                        infoRow(Icons.location_on_outlined, location),
-                      if (repeatLabel.isNotEmpty)
-                        infoRow(Icons.repeat_rounded, repeatLabel),
-                      if (remindLabel.isNotEmpty)
-                        infoRow(Icons.notifications_none_rounded, remindLabel),
-                      if (remark.isNotEmpty)
-                        infoRow(Icons.notes_rounded, remark),
-                      infoRow(Icons.people_outline_rounded, "创建者：$creatorName"),
-                    ],
                   ),
                 ),
               ),
-              // 底部操作按钮（仅本人的日程显示删除与编辑）
-              Padding(
-                padding: EdgeInsets.fromLTRB(22, 16, 22, bottomInset + 20),
-                child: isPartner
-                    ? SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: iconBtnBg,
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text(
-                      "关闭",
-                      style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            // 底部毛玻璃卡片阻尼上滑 + 微缩放
+            SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.22),
+                end: Offset.zero,
+              ).animate(curved),
+              child: FadeTransition(
+                opacity: curved,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+                  alignment: Alignment.bottomCenter,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: ClipRRect(
+                      borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(28)),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                        child: Container(
+                          constraints: BoxConstraints(
+                            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                          ),
+                          decoration: BoxDecoration(
+                            color: sheetBg,
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(28),
+                            ),
+                            border: Border(
+                              top: BorderSide(color: borderColor, width: 1.1),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: isDark ? 0.42 : 0.12,
+                                ),
+                                blurRadius: 28,
+                                offset: const Offset(0, -6),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 顶部拖拽指示条
+                              Container(
+                                margin:
+                                const EdgeInsets.only(top: 10, bottom: 6),
+                                width: 40,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: (isDark ? Colors.white : Colors.black)
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              // 标题栏 + 右上角编辑/关闭按钮
+                              Padding(
+                                padding:
+                                const EdgeInsets.fromLTRB(22, 6, 16, 4),
+                                child: Row(
+                                  children: [
+                                    const Text(
+                                      "日程详情",
+                                      style: TextStyle(
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (!isPartner) ...[
+                                      Material(
+                                        color: iconBtnBg,
+                                        shape: const CircleBorder(),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: InkWell(
+                                          onTap: () {
+                                            Navigator.pop(ctx);
+                                            unawaited(
+                                                _openEditor(editingRow: ev));
+                                          },
+                                          child: const SizedBox(
+                                            width: 36,
+                                            height: 36,
+                                            child: Icon(
+                                              Icons.edit_outlined,
+                                              size: 18,
+                                              color: _themeBlue,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                    ],
+                                    Material(
+                                      color: iconBtnBg,
+                                      shape: const CircleBorder(),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () => Navigator.pop(ctx),
+                                        child: SizedBox(
+                                          width: 36,
+                                          height: 36,
+                                          child: Icon(
+                                            Icons.close_rounded,
+                                            size: 19,
+                                            color: subTextColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              // 中间可滚动详情内容
+                              Flexible(
+                                child: SingleChildScrollView(
+                                  padding:
+                                  const EdgeInsets.fromLTRB(22, 14, 22, 10),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      // 标题行 + 分类 + 归属标签
+                                      Row(
+                                        crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                        children: [
+                                          Container(
+                                            width: 4,
+                                            height: 22,
+                                            margin: const EdgeInsets.only(
+                                                right: 10),
+                                            decoration: BoxDecoration(
+                                              color: roleColor,
+                                              borderRadius:
+                                              BorderRadius.circular(999),
+                                            ),
+                                          ),
+                                          if (catLabel.isNotEmpty) ...[
+                                            Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 6,
+                                                  vertical: 2),
+                                              margin: const EdgeInsets.only(
+                                                  right: 8),
+                                              decoration: BoxDecoration(
+                                                color: _themeBlue.withValues(
+                                                    alpha: 0.12),
+                                                borderRadius:
+                                                BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                catLabel,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: _themeBlue,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                          Expanded(
+                                            child: Text(
+                                              title,
+                                              style: const TextStyle(
+                                                fontSize: 19,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          if (AuthSpaceService
+                                              .instance.hasPartner) ...[
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 9,
+                                                  vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: roleColor.withValues(
+                                                    alpha: 0.14),
+                                                borderRadius:
+                                                BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                creatorName,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: roleColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      infoRow(Icons.schedule_rounded, dateText),
+                                      if (location.isNotEmpty)
+                                        infoRow(Icons.location_on_outlined,
+                                            location),
+                                      if (repeatLabel.isNotEmpty)
+                                        infoRow(
+                                            Icons.repeat_rounded, repeatLabel),
+                                      if (remindLabel.isNotEmpty)
+                                        infoRow(
+                                            Icons.notifications_none_rounded,
+                                            remindLabel),
+                                      if (remark.isNotEmpty)
+                                        infoRow(Icons.notes_rounded, remark),
+                                      infoRow(Icons.people_outline_rounded,
+                                          "创建者：$creatorName"),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              // 底部操作按钮（仅本人的日程显示删除与编辑）
+                              Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                    22, 16, 22, bottomInset + 20),
+                                child: isPartner
+                                    ? SizedBox(
+                                  width: double.infinity,
+                                  height: 44,
+                                  child: FilledButton.tonal(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: iconBtnBg,
+                                      shape: const StadiumBorder(),
+                                    ),
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text(
+                                      "关闭",
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                )
+                                    : Row(
+                                  children: [
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 44,
+                                        child: OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor:
+                                            Colors.redAccent,
+                                            side: BorderSide(
+                                              color: Colors.redAccent
+                                                  .withValues(
+                                                  alpha: 0.45),
+                                            ),
+                                            shape: const StadiumBorder(),
+                                          ),
+                                          icon: const Icon(
+                                              Icons
+                                                  .delete_outline_rounded,
+                                              size: 18),
+                                          label: const Text(
+                                            "删除日程",
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.w600),
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            unawaited(
+                                                _deleteSchedule(ev));
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 44,
+                                        child: FilledButton.icon(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: _themeBlue,
+                                            foregroundColor: Colors.white,
+                                            shape: const StadiumBorder(),
+                                          ),
+                                          icon: const Icon(
+                                              Icons.edit_outlined,
+                                              size: 18),
+                                          label: const Text(
+                                            "编辑",
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.w600),
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            unawaited(_openEditor(
+                                                editingRow: ev));
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                )
-                    : Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 44,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.redAccent,
-                            side: BorderSide(
-                              color:
-                              Colors.redAccent.withValues(alpha: 0.45),
-                            ),
-                            shape: const StadiumBorder(),
-                          ),
-                          icon: const Icon(Icons.delete_outline_rounded,
-                              size: 18),
-                          label: const Text(
-                            "删除日程",
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            unawaited(_deleteSchedule(ev));
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SizedBox(
-                        height: 44,
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _themeBlue,
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                          ),
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: const Text(
-                            "编辑",
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            unawaited(_openEditor(editingRow: ev));
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
@@ -760,42 +877,164 @@ class _SchedulePageState extends State<SchedulePage> {
   Future<void> _deleteSchedule(ScheduleItem ev) async {
     final title = (ev["title"] ?? "").toString();
     final repeatLabel = (ev["_repeat_label"] ?? "").toString();
-    final confirmMsg = repeatLabel.isNotEmpty
-        ? "确定要删除「$title」吗？\n（该条目为$repeatLabel，删除后所有周期将一并移除）"
-        : "确定要删除「$title」吗？删除后无法恢复。";
+    final isRepeating = repeatLabel.isNotEmpty;
+    final dayStr = _fmtDate(_selectedDay);
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
-            SizedBox(width: 8),
-            Text("确认删除"),
+    String? action; // "one" | "all"
+    if (isRepeating) {
+      action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 0),
+          contentPadding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
+          title: const Row(
+            children: [
+              Icon(Icons.event_busy_rounded, color: Colors.redAccent),
+              SizedBox(width: 8),
+              Text(
+                "删除重复日程",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                "「$title」为$repeatLabel\n请选择删除范围：",
+                style: const TextStyle(fontSize: 14, height: 1.5),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  backgroundColor: _themeBlue.withValues(alpha: 0.12),
+                  foregroundColor: _themeBlue,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(ctx, "one"),
+                child: Text(
+                  "仅删除 ${_selectedDay.month}/${_selectedDay.day} 这一次",
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.redAccent,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(ctx, "all"),
+                child: const Text(
+                  "删除全部",
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size.fromHeight(40),
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text("取消"),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+              SizedBox(width: 8),
+              Text("确认删除"),
+            ],
+          ),
+          content: Text("确定要删除「$title」吗？删除后无法恢复。"),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text("取消"),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text("删除"),
+            ),
           ],
         ),
-        content: Text(confirmMsg),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text("取消")),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: Colors.redAccent,
-                foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("删除"),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+      );
+      if (confirmed == true) action = "all";
+    }
+
+    if (action == null || !mounted) return;
 
     final id = ev["id"] as int;
-    setState(() => _optimisticDeleted.add(id));
     final targetId = id.isNegative ? (ev["_realId"] as int?) : id;
     if (targetId == null) return;
 
+    if (action == "one") {
+      // 仅排除当前日期
+      final oldNote = (ev["note"] ?? "").toString();
+      final exTag = "[EXDATE:$dayStr]";
+      final newNote = oldNote.contains(exTag)
+          ? oldNote
+          : [oldNote.trim(), exTag].where((e) => e.isNotEmpty).join(" ");
+
+      final prev = _optimisticUpdated[id];
+      setState(() {
+        _optimisticUpdated[id] = {
+          ...?prev,
+          "note": newNote,
+        };
+      });
+
+      try {
+        await widget.cloud.updateSchedule(
+          targetId,
+          title: title,
+          dateStr: (ev["date_str"] ?? "").toString(),
+          timeRange: (ev["time_range"] ?? "全天").toString(),
+          category: (ev["category"] ?? "schedule").toString(),
+          note: newNote,
+        );
+        await widget.onRefresh();
+        if (mounted) {
+          setState(() => _optimisticUpdated.remove(id));
+          showGoldenToast(context, "已删除", "仅移除了 $dayStr 的日程");
+        }
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          if (prev != null) {
+            _optimisticUpdated[id] = prev;
+          } else {
+            _optimisticUpdated.remove(id);
+          }
+        });
+        showGoldenToast(context, "删除失败", "网络波动，该日程已恢复");
+      }
+      return;
+    }
+
+    // 删除全部
+    setState(() => _optimisticDeleted.add(id));
     try {
       await widget.cloud.deleteTodo(targetId);
       await widget.onRefresh();

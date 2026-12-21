@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
+import '../core/gitee_updater.dart';
 import '../services/auth_space_service.dart';
 import '../services/inbox_service.dart';
 import '../widgets/fluent_motion.dart';
@@ -90,14 +91,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: Text(title, style: const TextStyle(fontSize: 14)),
             ),
             if (showDot) ...[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFF43F5E),
-                  shape: BoxShape.circle,
-                ),
-              ),
+              const PulsingDot(size: 7.5),
               const SizedBox(width: 8),
             ],
             if (trailingText != null && trailingText.isNotEmpty) ...[
@@ -940,14 +934,20 @@ class _ProfilePageState extends State<ProfilePage> {
             // 三、最下方：设置入口
             StaggeredEntrance(
               index: 2,
-              child: GlassCard(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                child: _navigationRow(
-                  leadingIcon: Icons.settings_outlined,
-                  title: "设置",
-                  trailingText: "提醒、外观与关于",
-                  onTap: _openSettingsPage,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: GiteeUpdater.hasUpdate,
+                builder: (context, hasUpdate, _) => GlassCard(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  child: _navigationRow(
+                    leadingIcon: Icons.settings_outlined,
+                    title: "设置",
+                    trailingText: hasUpdate ? "有新版本" : "提醒、外观与关于",
+                    trailingColor:
+                    hasUpdate ? const Color(0xFFF43F5E) : null,
+                    showDot: hasUpdate,
+                    onTap: _openSettingsPage,
+                  ),
                 ),
               ),
             ),

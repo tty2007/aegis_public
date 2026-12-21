@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
+import 'aegis_date_time_picker.dart';
 import 'golden_toast.dart';
 
 Future<void> showTipsConfigSheet(BuildContext context, AppSettings settings) {
@@ -41,11 +42,12 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
 
   Future<void> _pickMilestoneDate() async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
+    final picked = await showAegisDatePicker(
+      context,
+      title: "选择重要日子起始日期",
       initialDate: widget.settings.milestoneDate ?? now,
-      firstDate: DateTime(1990, 1, 1),
-      lastDate: DateTime(now.year + 20, 12, 31),
+      minYear: 1990,
+      maxYear: now.year + 20,
     );
     if (picked == null) return;
     await widget.settings.setMilestoneInfo(date: picked);
@@ -56,12 +58,12 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
       TextEditingController ctrl,
       ) async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: dialogCtx,
+    final picked = await showAegisDatePicker(
+      dialogCtx,
+      title: "选择起始日期",
       initialDate: now,
-      firstDate: DateTime(1990, 1, 1),
-      lastDate: now,
-      helpText: "选择起始日期",
+      minYear: 1990,
+      maxYear: now.year,
     );
     if (picked == null) return;
 
@@ -272,7 +274,6 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
         final s = widget.settings;
         final tips = s.customTips;
 
-        // 防止外部变更导致多选索引越界
         _selectedIndices.removeWhere((i) => i < 0 || i >= tips.length);
         if (tips.isEmpty && _isBatchSelecting) {
           _isBatchSelecting = false;
@@ -323,7 +324,6 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                   children: [
-                    // 1. 纪念日 / 重要日子开关与设置
                     Material(
                       color: cardBg,
                       borderRadius: BorderRadius.circular(14),
@@ -354,44 +354,51 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                                 }
                               },
                             ),
-                            if (s.enableMilestone) ...[
-                              const Divider(height: 16),
-                              Row(
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutCubic,
+                              child: s.enableMilestone
+                                  ? Column(
                                 children: [
-                                  const Text("起始日期",
-                                      style: TextStyle(fontSize: 13.5)),
-                                  const Spacer(),
-                                  FilledButton.tonalIcon(
-                                    onPressed: _pickMilestoneDate,
-                                    icon: const Icon(
-                                        Icons.calendar_today_rounded,
-                                        size: 15),
-                                    label: Text(
-                                      s.milestoneDate == null
-                                          ? "点击选择日期"
-                                          : "${s.formattedMilestoneDate}（第 ${s.milestoneDays} 天）",
+                                  const Divider(height: 16),
+                                  Row(
+                                    children: [
+                                      const Text("起始日期",
+                                          style: TextStyle(fontSize: 13.5)),
+                                      const Spacer(),
+                                      FilledButton.tonalIcon(
+                                        onPressed: _pickMilestoneDate,
+                                        icon: const Icon(
+                                            Icons.calendar_today_rounded,
+                                            size: 15),
+                                        label: Text(
+                                          s.milestoneDate == null
+                                              ? "点击选择日期"
+                                              : "${s.formattedMilestoneDate}（第 ${s.milestoneDays} 天）",
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _titleCtrl,
+                                    decoration: const InputDecoration(
+                                      labelText: "日子名称",
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
                                     ),
+                                    onChanged: (v) =>
+                                        s.setMilestoneInfo(title: v),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 12),
-                              TextField(
-                                controller: _titleCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: "日子名称",
-                                  isDense: true,
-                                  border: OutlineInputBorder(),
-                                ),
-                                onChanged: (v) => s.setMilestoneInfo(title: v),
-                              ),
-                            ],
+                              )
+                                  : const SizedBox.shrink(),
+                            ),
                           ],
                         ),
                       ),
                     ),
                     const SizedBox(height: 14),
-
-                    // 2. 用户自定义语录管理（支持批量选择与删除确认）
                     Material(
                       color: cardBg,
                       borderRadius: BorderRadius.circular(14),

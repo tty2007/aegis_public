@@ -30,6 +30,7 @@ import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
 import 'services/realtime_sync_service.dart';
 import 'widgets/status_picker_sheet.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +110,16 @@ class _AegisMobileAppState extends State<AegisMobileApp> {
           themeMode: mode,
           theme: lightBase,
           darkTheme: darkBase,
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [
+            Locale('zh', 'CN'),
+            Locale('en', 'US'),
+          ],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           home: AnimatedSwitcher(
             duration: const Duration(milliseconds: 360),
             switchInCurve: Curves.easeOutCubic,
@@ -447,17 +458,10 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                             const Icon(Icons.notifications_none_rounded,
                                 size: 22),
                             if (hasUnread)
-                              Positioned(
+                              const Positioned(
                                 right: -1,
                                 top: -1,
-                                child: Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFF43F5E),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
+                                child: PulsingDot(size: 8),
                               ),
                           ],
                         ),

@@ -14,6 +14,7 @@ import '../widgets/vivid_progress_ring.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
 import '../services/desktop_widget_service.dart';
+import '../widgets/aegis_date_time_picker.dart';
 
 typedef TodoItem = Map<String, dynamic>;
 
@@ -39,7 +40,8 @@ class TodoPage extends StatefulWidget {
   State<TodoPage> createState() => _TodoPageState();
 }
 
-class _TodoPageState extends State<TodoPage> {
+class _TodoPageState extends State<TodoPage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _listScrollCtrl = ScrollController();
   final GlobalKey _reorderSliverKey = GlobalKey();
@@ -48,6 +50,11 @@ class _TodoPageState extends State<TodoPage> {
   String _filter = "all";
   DateTime? _selectedDdl;
   bool _isPinned = false;
+
+  // 条式 ↔ 3D 块式切换动画控制
+  late final AnimationController _modeCtrl;
+  late final Animation<double> _modeCurve;
+  bool _isSwitchingMode = false;
 
   // 仅在首次打开页面时播放列表交错入场动画，避免后续拖拽重排时整页闪烁
   bool _enableEntranceAnim = true;
@@ -69,12 +76,58 @@ class _TodoPageState extends State<TodoPage> {
   @override
   void initState() {
     super.initState();
+    _modeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: const Duration(milliseconds: 140),
+      value: 1.0,
+    );
+    _modeCurve = CurvedAnimation(
+      parent: _modeCtrl,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
     unawaited(_ensureCustomOrderLoaded());
     _entranceGuardTimer = Timer(const Duration(milliseconds: 650), () {
       if (mounted && _enableEntranceAnim) {
         setState(() => _enableEntranceAnim = false);
       }
     });
+  }
+
+  Future<void> _toggleViewMode() async {
+    if (_isSwitchingMode) return;
+    _isSwitchingMode = true;
+    unawaited(HapticEngine.instance.mechanicalTick());
+
+    if (_listScrollCtrl.hasClients && _listScrollCtrl.offset > 0) {
+      unawaited(
+        _listScrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+
+    // 阶段 1：当前视图快速淡出微缩
+    await _modeCtrl.reverse(from: 1.0);
+    if (!mounted) {
+      _isSwitchingMode = false;
+      return;
+    }
+
+    // 阶段 2：无感切换 Sliver 布局
+    widget.onScrollCollapseChanged?.call(false);
+    setState(() {
+      _isPinned = false;
+      _enableEntranceAnim = false;
+      _isGridMode = !_isGridMode;
+    });
+
+    // 阶段 3：新视图丝滑淡入并轻微上浮落位
+    await _modeCtrl.forward(from: 0.0);
+    _isSwitchingMode = false;
   }
 
   String get _customOrderStorageKey =>
@@ -341,6 +394,7 @@ class _TodoPageState extends State<TodoPage> {
 
   @override
   void dispose() {
+    _modeCtrl.dispose();
     _entranceGuardTimer?.cancel();
     _snapBackTimer?.cancel();
     _clearReturnStateTimer?.cancel();
@@ -542,21 +596,15 @@ class _TodoPageState extends State<TodoPage> {
   }
 
   Future<void> _pickDdl() async {
-    final now = DateTime.now();
-    final d = await showDatePicker(
-      context: context,
-      initialDate: _selectedDdl ?? now.add(const Duration(days: 1)),
-      firstDate: now.subtract(const Duration(days: 365)),
-      lastDate: now.add(const Duration(days: 365 * 3)),
+    final res = await showAegisDateTimePicker(
+      context,
+      title: "选择截止时间",
+      initialDateTime: _selectedDdl,
+      allowClear: _selectedDdl != null,
     );
-    if (d == null || !mounted) return;
-    final initialTime = _selectedDdl != null
-        ? TimeOfDay(hour: _selectedDdl!.hour, minute: _selectedDdl!.minute)
-        : const TimeOfDay(hour: 22, minute: 0);
-    final t = await showTimePicker(context: context, initialTime: initialTime);
-    if (t == null) return;
+    if (res == null || !mounted) return;
     setState(() {
-      _selectedDdl = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+      _selectedDdl = res.cleared ? null : res.value;
     });
   }
 
@@ -651,28 +699,15 @@ class _TodoPageState extends State<TodoPage> {
                               ),
                             TextButton(
                               onPressed: () async {
-                                final now = DateTime.now();
-                                final d = await showDatePicker(
-                                  context: ctx,
-                                  initialDate: editingDdl ??
-                                      now.add(const Duration(days: 1)),
-                                  firstDate:
-                                  now.subtract(const Duration(days: 365)),
-                                  lastDate:
-                                  now.add(const Duration(days: 365 * 3)),
+                                final res = await showAegisDateTimePicker(
+                                  ctx,
+                                  title: "修改截止时间",
+                                  initialDateTime: editingDdl,
+                                  allowClear: editingDdl != null,
                                 );
-                                if (d == null || !ctx.mounted) return;
-                                final initT = editingDdl != null
-                                    ? TimeOfDay(
-                                    hour: editingDdl!.hour,
-                                    minute: editingDdl!.minute)
-                                    : const TimeOfDay(hour: 22, minute: 0);
-                                final t = await showTimePicker(
-                                    context: ctx, initialTime: initT);
-                                if (t == null) return;
+                                if (res == null || !ctx.mounted) return;
                                 setDialogState(() {
-                                  editingDdl = DateTime(
-                                      d.year, d.month, d.day, t.hour, t.minute);
+                                  editingDdl = res.cleared ? null : res.value;
                                 });
                               },
                               child:
@@ -987,60 +1022,6 @@ class _TodoPageState extends State<TodoPage> {
     }
   }
 
-  void _showAchievementDialog() {
-    final unlockedCount = widget.settings.unlockedAchievements.length;
-    final milestoneClue = (widget.settings.enableMilestone &&
-        widget.settings.milestoneDate != null)
-        ? "自 ${widget.settings.formattedMilestoneDate} 起累计${widget.settings.milestoneTitle}天数"
-        : "开启重要日子后累计陪伴与自律天数";
-
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: "关闭",
-      transitionDuration: const Duration(milliseconds: 260),
-      transitionBuilder: (ctx, anim, secondAnim, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
-        return FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.88, end: 1.0).animate(curved),
-            child: child,
-          ),
-        );
-      },
-      pageBuilder: (ctx, anim, secondAnim) => AlertDialog(
-        title: Text("🏆 专属成就图鉴 ($unlockedCount / 16)"),
-        content: SizedBox(
-          width: 340,
-          height: 360,
-          child: ListView(
-            children: [
-              _achTile("待办执行力", "累计完成待办事项", "act_todos", 5),
-              _achTile("心流大师", "累计番茄钟专注分钟数", "act_focus", 4),
-              _achTile("朝夕相伴", milestoneClue, "time_days", 5),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text("关闭")),
-        ],
-      ),
-    );
-  }
-
-  Widget _achTile(String title, String clue, String id, int maxLv) {
-    final info = widget.settings.unlockedAchievements[id];
-    final lv = (info?["level"] as int?) ?? 0;
-    return ListTile(
-      leading: Icon(lv > 0 ? Icons.workspace_premium : Icons.lock_outline,
-          color: lv > 0 ? const Color(0xFFF59E0B) : Colors.grey),
-      title: Text("$title · ${lv > 0 ? '等级$lv/$maxLv' : '未解锁'}"),
-      subtitle: Text(clue, style: const TextStyle(fontSize: 12)),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -1128,89 +1109,76 @@ class _TodoPageState extends State<TodoPage> {
                       ]
                           : const [],
                     ),
-                    child: SpringPressWrapper(
-                      onTap: _showAchievementDialog,
-                      child: GlassCard(
-                        child: Row(
-                          children: [
-                            VividProgressRing(
-                              progress: progress,
-                              isTong: effectivePartnerScope
-                                  ? widget.settings.userRole != "tong"
-                                  : widget.settings.userRole == "tong",
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 240),
-                                    child: Align(
-                                      key: ValueKey<bool>(effectivePartnerScope),
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        effectivePartnerScope
-                                            ? "$_partnerName的待办（只读）"
-                                            : "日常待办",
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                    child: GlassCard(
+                      child: Row(
+                        children: [
+                          VividProgressRing(
+                            progress: progress,
+                            isTong: effectivePartnerScope
+                                ? widget.settings.userRole != "tong"
+                                : widget.settings.userRole == "tong",
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 240),
+                                  child: Align(
+                                    key: ValueKey<bool>(effectivePartnerScope),
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      effectivePartnerScope
+                                          ? "$_partnerName的待办（只读）"
+                                          : "日常待办",
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.bold,
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 3),
-                                  AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 220),
-                                    child: Align(
-                                      key: ValueKey<String>("$done-$total"),
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        total == 0
-                                            ? "暂无任务 · 下拉可手动刷新"
-                                            : "已完成 $done / $total 项",
-                                        style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: Colors.grey.shade600),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: "切换列表/3D块状卡片",
-                              onPressed: () {
-                                if (_listScrollCtrl.hasClients &&
-                                    _listScrollCtrl.offset > 0) {
-                                  _listScrollCtrl.jumpTo(0);
-                                }
-                                widget.onScrollCollapseChanged?.call(false);
-                                setState(() {
-                                  _isPinned = false;
-                                  _isGridMode = !_isGridMode;
-                                });
-                              },
-                              icon: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 260),
-                                transitionBuilder: (child, anim) =>
-                                    RotationTransition(
-                                      turns: Tween<double>(begin: 0.75, end: 1.0)
-                                          .animate(anim),
-                                      child: FadeTransition(
-                                          opacity: anim, child: child),
-                                    ),
-                                child: Icon(
-                                  _isGridMode
-                                      ? Icons.view_list
-                                      : Icons.grid_view_rounded,
-                                  key: ValueKey<bool>(_isGridMode),
                                 ),
+                                const SizedBox(height: 3),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: Align(
+                                    key: ValueKey<String>("$done-$total"),
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      total == 0
+                                          ? "暂无任务 · 下拉可手动刷新"
+                                          : "已完成 $done / $total 项",
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Colors.grey.shade600),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: "切换列表/3D块状卡片",
+                            onPressed: _toggleViewMode,
+                            icon: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 260),
+                              transitionBuilder: (child, anim) =>
+                                  RotationTransition(
+                                    turns: Tween<double>(begin: 0.75, end: 1.0)
+                                        .animate(anim),
+                                    child: FadeTransition(
+                                        opacity: anim, child: child),
+                                  ),
+                              child: Icon(
+                                _isGridMode
+                                    ? Icons.view_list
+                                    : Icons.grid_view_rounded,
+                                key: ValueKey<bool>(_isGridMode),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1399,33 +1367,127 @@ class _TodoPageState extends State<TodoPage> {
                           ),
                         ),
                         if (_isGridMode)
-                          SliverGrid(
-                            gridDelegate:
-                            SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount:
-                              MediaQuery.sizeOf(context).width >= 720
-                                  ? 3
-                                  : 2,
-                              crossAxisSpacing: 10,
-                              mainAxisSpacing: 10,
-                              childAspectRatio: 1.35,
+                          SliverFadeTransition(
+                            opacity: _modeCurve,
+                            sliver: SliverGrid(
+                              gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                MediaQuery.sizeOf(context).width >= 720
+                                    ? 3
+                                    : 2,
+                                crossAxisSpacing: 10,
+                                mainAxisSpacing: 10,
+                                childAspectRatio: 1.35,
+                              ),
+                              delegate: SliverChildBuilderDelegate(
+                                    (ctx, i) {
+                                  final row = filtered[i];
+                                  final rowId = (row["id"] as int?) ?? 0;
+                                  final stableKey = row["_stableKey"] ?? rowId;
+                                  return RepaintBoundary(
+                                    key: ValueKey<Object>("grid-item-$stableKey"),
+                                    child: AnimatedBuilder(
+                                      animation: _modeCurve,
+                                      builder: (context, child) {
+                                        final t = _modeCurve.value;
+                                        return Transform.translate(
+                                          offset: Offset(0, (1 - t) * 14),
+                                          child: Transform.scale(
+                                            scale: 0.94 + 0.06 * t,
+                                            child: child,
+                                          ),
+                                        );
+                                      },
+                                      child: _TiltBlockCard(
+                                        row: row,
+                                        ddlText:
+                                        _formatDeadline(row["deadline"]),
+                                        overdue: _isOverdue(row),
+                                        carriedOver: _isCarriedOverToday(row),
+                                        readonly: effectivePartnerScope,
+                                        isDeleting:
+                                        _deletingIds.contains(rowId),
+                                        onToggle: (done) =>
+                                            _toggleTodo(row, done),
+                                        onEdit: () => _showEditDialog(row),
+                                        onDelete: () => _deleteTodo(row),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                childCount: filtered.length,
+                              ),
                             ),
-                            delegate: SliverChildBuilderDelegate(
-                                  (ctx, i) {
+                          )
+                        else
+                          SliverFadeTransition(
+                            opacity: _modeCurve,
+                            sliver: SliverReorderableList(
+                              key: _reorderSliverKey,
+                              onReorderStart: (_) {
+                                HapticFeedback.mediumImpact();
+                                _snapBackTimer?.cancel();
+                                _clearReturnStateTimer?.cancel();
+                                if (_enableEntranceAnim ||
+                                    _tempPreviewOrderIds != null ||
+                                    _returnSlideOffsets.isNotEmpty) {
+                                  setState(() {
+                                    _enableEntranceAnim = false;
+                                    _tempPreviewOrderIds = null;
+                                    _returningLeaderId = null;
+                                    _returnSlideOffsets.clear();
+                                  });
+                                }
+                              },
+                              onReorder: (oldIndex, newIndex) =>
+                                  _onReorderTodos(filtered, oldIndex, newIndex),
+                              proxyDecorator: (child, index, animation) {
+                                return _3DDragProxyCard(
+                                  animation: animation,
+                                  child: child,
+                                );
+                              },
+                              itemCount: filtered.length,
+                              itemBuilder: (ctx, i) {
                                 final row = filtered[i];
-                                final rowId = (row["id"] as int?) ?? 0;
-                                final stableKey = row["_stableKey"] ?? rowId;
+                                final resolvedId = (row["_realId"] as int?) ??
+                                    (row["id"] as int?) ??
+                                    0;
+                                final stableKey =
+                                    row["_stableKey"] ?? row["id"];
+
                                 return RepaintBoundary(
-                                  key: ValueKey<Object>("grid-item-$stableKey"),
-                                  child: StaggeredEntrance(
-                                    index: i,
-                                    child: _TiltBlockCard(
+                                  key: ValueKey<Object>("list-item-$stableKey"),
+                                  child: AnimatedBuilder(
+                                    animation: _modeCurve,
+                                    builder: (context, child) {
+                                      final t = _modeCurve.value;
+                                      return Transform.translate(
+                                        offset: Offset(0, (1 - t) * 12),
+                                        child: Transform.scale(
+                                          scale: 0.97 + 0.03 * t,
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                    child: _TodoListRow(
                                       row: row,
+                                      index: i,
+                                      animateEntrance: _enableEntranceAnim,
+                                      returnOffsetDy:
+                                      _returnSlideOffsets[resolvedId] ??
+                                          0.0,
+                                      returnToken:
+                                      _returnSlideTokens[resolvedId] ?? 0,
+                                      isReturningLeader:
+                                      _returningLeaderId == resolvedId,
                                       ddlText: _formatDeadline(row["deadline"]),
                                       overdue: _isOverdue(row),
                                       carriedOver: _isCarriedOverToday(row),
                                       readonly: effectivePartnerScope,
-                                      isDeleting: _deletingIds.contains(rowId),
+                                      isDeleting:
+                                      _deletingIds.contains(row["id"]),
                                       onToggle: (done) =>
                                           _toggleTodo(row, done),
                                       onEdit: () => _showEditDialog(row),
@@ -1434,66 +1496,7 @@ class _TodoPageState extends State<TodoPage> {
                                   ),
                                 );
                               },
-                              childCount: filtered.length,
                             ),
-                          )
-                        else
-                          SliverReorderableList(
-                            key: _reorderSliverKey,
-                            onReorderStart: (_) {
-                              HapticFeedback.mediumImpact();
-                              _snapBackTimer?.cancel();
-                              _clearReturnStateTimer?.cancel();
-                              if (_enableEntranceAnim ||
-                                  _tempPreviewOrderIds != null ||
-                                  _returnSlideOffsets.isNotEmpty) {
-                                setState(() {
-                                  _enableEntranceAnim = false;
-                                  _tempPreviewOrderIds = null;
-                                  _returningLeaderId = null;
-                                  _returnSlideOffsets.clear();
-                                });
-                              }
-                            },
-                            onReorder: (oldIndex, newIndex) =>
-                                _onReorderTodos(filtered, oldIndex, newIndex),
-                            proxyDecorator: (child, index, animation) {
-                              return _3DDragProxyCard(
-                                animation: animation,
-                                child: child,
-                              );
-                            },
-                            itemCount: filtered.length,
-                            itemBuilder: (ctx, i) {
-                              final row = filtered[i];
-                              final resolvedId = (row["_realId"] as int?) ??
-                                  (row["id"] as int?) ??
-                                  0;
-                              final stableKey = row["_stableKey"] ?? row["id"];
-
-                              return RepaintBoundary(
-                                key: ValueKey<Object>("list-item-$stableKey"),
-                                child: _TodoListRow(
-                                  row: row,
-                                  index: i,
-                                  animateEntrance: _enableEntranceAnim,
-                                  returnOffsetDy:
-                                  _returnSlideOffsets[resolvedId] ?? 0.0,
-                                  returnToken:
-                                  _returnSlideTokens[resolvedId] ?? 0,
-                                  isReturningLeader:
-                                  _returningLeaderId == resolvedId,
-                                  ddlText: _formatDeadline(row["deadline"]),
-                                  overdue: _isOverdue(row),
-                                  carriedOver: _isCarriedOverToday(row),
-                                  readonly: effectivePartnerScope,
-                                  isDeleting: _deletingIds.contains(row["id"]),
-                                  onToggle: (done) => _toggleTodo(row, done),
-                                  onEdit: () => _showEditDialog(row),
-                                  onDelete: () => _deleteTodo(row),
-                                ),
-                              );
-                            },
                           ),
                         SliverToBoxAdapter(
                           child: SizedBox(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/haptic_engine.dart';
 import '../widgets/golden_toast.dart';
+import '../widgets/aegis_date_time_picker.dart';
 
 class ScheduleEditorResult {
   final String title;
@@ -368,267 +369,25 @@ class _ScheduleEditorPageState extends State<ScheduleEditorPage> {
     required DateTime initial,
     int minYear = 2000,
     int maxYear = 2040,
-  }) async {
-    int year = initial.year.clamp(minYear, maxYear);
-    int month = initial.month;
-    int day = initial.day;
-
-    final yearCtrl = FixedExtentScrollController(initialItem: year - minYear);
-    final monthCtrl = FixedExtentScrollController(initialItem: month - 1);
-    final initDays = DateTime(year, month + 1, 0).day;
-    final dayCtrl = FixedExtentScrollController(
-      initialItem: (day - 1).clamp(0, initDays - 1),
+  }) {
+    return showAegisDatePicker(
+      context,
+      title: title,
+      initialDate: initial,
+      minYear: minYear,
+      maxYear: maxYear,
     );
-
-    final result = await showModalBottomSheet<DateTime>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final bg = isDark ? const Color(0xFF1E293B) : Colors.white;
-        final highlightBg = isDark
-            ? Colors.white.withValues(alpha: 0.09)
-            : const Color(0xFFF1F5F9);
-
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final daysCount = DateTime(year, month + 1, 0).day;
-            if (day > daysCount) {
-              day = daysCount;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (dayCtrl.hasClients) {
-                  dayCtrl.jumpToItem(daysCount - 1);
-                }
-              });
-            }
-
-            return Container(
-              height: 310,
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 8),
-                    child: Text(
-                      title,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  Expanded(
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Container(
-                          height: 40,
-                          margin: const EdgeInsets.symmetric(horizontal: 16),
-                          decoration: BoxDecoration(
-                            color: highlightBg,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: CupertinoPicker(
-                                  scrollController: yearCtrl,
-                                  itemExtent: 40,
-                                  selectionOverlay: const SizedBox.shrink(),
-                                  onSelectedItemChanged: (i) {
-                                    setModalState(() => year = minYear + i);
-                                  },
-                                  children: [
-                                    for (int y = minYear; y <= maxYear; y++)
-                                      Center(child: Text("$y年")),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                child: CupertinoPicker(
-                                  scrollController: monthCtrl,
-                                  itemExtent: 40,
-                                  selectionOverlay: const SizedBox.shrink(),
-                                  onSelectedItemChanged: (i) {
-                                    setModalState(() => month = i + 1);
-                                  },
-                                  children: [
-                                    for (int m = 1; m <= 12; m++)
-                                      Center(child: Text("$m月")),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                child: CupertinoPicker(
-                                  scrollController: dayCtrl,
-                                  itemExtent: 40,
-                                  selectionOverlay: const SizedBox.shrink(),
-                                  onSelectedItemChanged: (i) {
-                                    day = i + 1;
-                                  },
-                                  children: [
-                                    for (int d = 1; d <= daysCount; d++)
-                                      Center(child: Text("$d日")),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _wheelActions(
-                    ctx,
-                    onConfirm: () =>
-                        Navigator.pop(ctx, DateTime(year, month, day)),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-
-    yearCtrl.dispose();
-    monthCtrl.dispose();
-    dayCtrl.dispose();
-    return result;
   }
 
   Future<TimeOfDay?> _showTimeWheelPicker({
     required String title,
     required TimeOfDay initial,
-  }) async {
-    int hour = initial.hour;
-    int minute = initial.minute;
-
-    final hourCtrl = FixedExtentScrollController(initialItem: hour);
-    final minCtrl = FixedExtentScrollController(initialItem: minute);
-
-    final result = await showModalBottomSheet<TimeOfDay>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final bg = isDark ? const Color(0xFF1E293B) : Colors.white;
-        final highlightBg = isDark
-            ? Colors.white.withValues(alpha: 0.09)
-            : const Color(0xFFF1F5F9);
-
-        return Container(
-          height: 300,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 16, bottom: 8),
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-              ),
-              Expanded(
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Container(
-                      height: 40,
-                      margin: const EdgeInsets.symmetric(horizontal: 24),
-                      decoration: BoxDecoration(
-                        color: highlightBg,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    const IgnorePointer(
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: 2),
-                        child: Text(
-                          ":",
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: CupertinoPicker(
-                              scrollController: hourCtrl,
-                              itemExtent: 40,
-                              selectionOverlay: const SizedBox.shrink(),
-                              onSelectedItemChanged: (i) => hour = i,
-                              children: [
-                                for (int h = 0; h < 24; h++)
-                                  Center(
-                                    child: Text(
-                                      h.toString().padLeft(2, '0'),
-                                      style: const TextStyle(
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: CupertinoPicker(
-                              scrollController: minCtrl,
-                              itemExtent: 40,
-                              selectionOverlay: const SizedBox.shrink(),
-                              onSelectedItemChanged: (i) => minute = i,
-                              children: [
-                                for (int m = 0; m < 60; m++)
-                                  Center(
-                                    child: Text(
-                                      m.toString().padLeft(2, '0'),
-                                      style: const TextStyle(
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _wheelActions(
-                ctx,
-                onConfirm: () =>
-                    Navigator.pop(ctx, TimeOfDay(hour: hour, minute: minute)),
-              ),
-            ],
-          ),
-        );
-      },
+  }) {
+    return showAegisTimePicker(
+      context,
+      title: title,
+      initialTime: initial,
     );
-
-    hourCtrl.dispose();
-    minCtrl.dispose();
-    return result;
   }
 
   Future<int?> _showNumberWheelPicker({

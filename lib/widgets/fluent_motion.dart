@@ -152,3 +152,71 @@ class _SpringPressWrapperState extends State< SpringPressWrapper > {
     );
   }
 }
+
+/// 克制的脉冲呼吸小红点（适用于未读消息、新版本更新提示）
+class PulsingDot extends StatefulWidget {
+  final double size;
+  final Color color;
+
+  const PulsingDot({
+    super.key,
+    this.size = 7.5,
+    this.color = const Color(0xFFF43F5E),
+  });
+
+  @override
+  State<PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<PulsingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedBuilder(
+            animation: _ctrl,
+            builder: (context, _) {
+              final t = Curves.easeOut.transform(_ctrl.value);
+              return Transform.scale(
+                scale: 1.0 + t * 1.45,
+                child: Container(
+                  width: widget.size,
+                  height: widget.size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: widget.color.withValues(alpha: (1.0 - t) * 0.45),
+                  ),
+                ),
+              );
+            },
+          ),
+          Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
