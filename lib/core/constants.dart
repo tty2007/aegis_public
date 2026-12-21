@@ -18,7 +18,7 @@ class AppConstants {
     {
       "version": "1.0.0-beta.6",
       "date": "2026-12-21",
-      "notes": "优化大量细节 重做了时间选择框",
+      "notes": "优化了一些问题",
     },
     {
       "version": "1.0.0-beta.5",

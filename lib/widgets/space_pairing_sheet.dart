@@ -613,7 +613,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                "输入对方的 6 位邀请码",
+                                "输入对方的 8 位邀请码",
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -634,7 +634,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                                         letterSpacing: 2.5,
                                       ),
                                       decoration: InputDecoration(
-                                        hintText: "例如 B5FNGY",
+                                        hintText: "例如 ABCDEFGH",
                                         counterText: "",
                                         isDense: true,
                                         contentPadding:
