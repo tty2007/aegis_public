@@ -206,7 +206,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
   Future<void> _handleJoin(AuthSpaceService auth) async {
     final code = _codeCtrl.text.trim().toUpperCase();
     if (code.length != 6) {
-      showGoldenToast(context, "邀请码格式有误", "请输入完整的 6 位字母或数字邀请码");
+      showGoldenToast(context, "邀请码错误", "请输入正确的 8 位字母或数字邀请码");
       return;
     }
     FocusScope.of(context).unfocus();

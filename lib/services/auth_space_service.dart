@@ -266,7 +266,7 @@ class AuthSpaceService extends ChangeNotifier {
     if (userEmail != null) await _prefs.setString("auth_user_email", userEmail!);
   }
 
-  /// 首次注册时自动创建个人档案与独立空间（带 6 位邀请码及 24 小时有效期）
+  /// 首次注册时自动创建个人档案与独立空间（带 8 位邀请码及 24 小时有效期）
   Future<void> _ensureProfileAndPersonalSpace(String displayName) async {
     final code = _generateSecureInviteCode();
     final expiresAt = DateTime.now()
@@ -435,7 +435,7 @@ class AuthSpaceService extends ChangeNotifier {
   /// 通过服务端防爆破 RPC 校验邀请码并加入对方空间
   Future<void> joinSpaceByCode(String rawCode) async {
     final code = rawCode.trim().toUpperCase();
-    if (code.length < 6) throw "请输入完整的邀请码";
+    if (code.length != 8) throw "请输入完整的 8 位邀请码";
     if (code == inviteCode) throw "你已经在这个空间里啦";
 
     try {
@@ -588,16 +588,16 @@ class AuthSpaceService extends ChangeNotifier {
 
   /// 生成用于微信/QQ发送的配对口令（仅含昵称与邀请码，不含邮箱）
   String buildSharePassphrase() {
-    final code = inviteCode ?? "------";
+    final code = inviteCode ?? "--------";
     final name = (nickname ?? "").trim().isNotEmpty ? nickname!.trim() : "我";
     return "我正在用 Aegis 记录日常与待办，复制整段话并打开 App，即可与「$name」绑定双人空间：#$code#";
   }
 
-  /// 从剪贴板文本中提取 #XXXXXX# 格式的邀请码（兼容 6~8 位）
+  /// 从剪贴板文本中提取 #XXXXXXXX# 格式的 8 位邀请码
   String? extractCodeFromClipboard(String? clipText) {
     if (clipText == null || clipText.isEmpty) return null;
     final match =
-    RegExp(r'#([A-Z0-9]{6,8})#').firstMatch(clipText.toUpperCase());
+    RegExp(r'#([A-Z0-9]{8})#').firstMatch(clipText.toUpperCase());
     if (match == null) return null;
     final code = match.group(1)!;
     if (code == inviteCode || code == lastIgnoredClipCode) return null;
@@ -697,8 +697,8 @@ class AuthSpaceService extends ChangeNotifier {
     }
   }
 
-  /// 生成 6 位不易混淆的随机邀请码（去掉 0/O/1/I），匹配数据库 character(6) 字段
-  String _generateSecureInviteCode({int length = 6}) {
+  /// 生成 8 位不易混淆的随机邀请码（去掉 0/O/1/I）
+  String _generateSecureInviteCode({int length = 8}) {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     final rand = Random.secure();
     return List.generate(length, (_) => chars[rand.nextInt(chars.length)])
