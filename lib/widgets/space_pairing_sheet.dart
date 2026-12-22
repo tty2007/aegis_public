@@ -205,7 +205,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
 
   Future<void> _handleJoin(AuthSpaceService auth) async {
     final code = _codeCtrl.text.trim().toUpperCase();
-    if (code.length != 6) {
+    if (!RegExp(r'^[A-Z0-9]{8}$').hasMatch(code)) {
       showGoldenToast(context, "邀请码错误", "请输入正确的 8 位字母或数字邀请码");
       return;
     }
@@ -353,7 +353,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (auth.hasPartner) ...[
-                        // 已绑定搭档状态卡片
+                        // 已绑定搭档状态卡片（不显示邀请码/空间码）
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
@@ -476,39 +476,6 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                               ),
                               const Divider(height: 20),
                               const SpaceRelationSelector(),
-                              const Divider(height: 20),
-                              Row(
-                                children: [
-                                  Text(
-                                    "当前空间码",
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      height: 1.1,
-                                      leadingDistribution:
-                                      TextLeadingDistribution.even,
-                                      color: subTextColor,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    auth.inviteCode ?? "------",
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 2.0,
-                                      color: accent,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  IconButton(
-                                    tooltip: "复制空间口令",
-                                    visualDensity: VisualDensity.compact,
-                                    icon: Icon(Icons.copy_rounded,
-                                        size: 16, color: accent),
-                                    onPressed: () => _copyPassphrase(auth),
-                                  ),
-                                ],
-                              ),
                             ],
                           ),
                         ),
@@ -579,7 +546,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        auth.inviteCode ?? "------",
+                                        auth.inviteCode ?? "--------",
                                         style: TextStyle(
                                           fontSize: 21,
                                           fontWeight: FontWeight.w800,
@@ -625,7 +592,7 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                                   Expanded(
                                     child: TextField(
                                       controller: _codeCtrl,
-                                      maxLength: 6,
+                                      maxLength: 8,
                                       textCapitalization:
                                       TextCapitalization.characters,
                                       style: const TextStyle(
@@ -634,7 +601,6 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
                                         letterSpacing: 2.5,
                                       ),
                                       decoration: InputDecoration(
-                                        hintText: "例如 ABCDEFGH",
                                         counterText: "",
                                         isDense: true,
                                         contentPadding:

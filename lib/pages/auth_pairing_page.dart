@@ -1120,7 +1120,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                 Expanded(
                   child: TextField(
                     controller: _codeCtrl,
-                    maxLength: 6,
+                    maxLength: 8,
                     textCapitalization: TextCapitalization.characters,
                     style: const TextStyle(
                       letterSpacing: 2,
@@ -1128,7 +1128,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                     decoration: InputDecoration(
-                      hintText: "输入 6 位邀请码",
+                      hintText: "输入 8 位邀请码",
                       counterText: "",
                       isDense: true,
                       filled: true,

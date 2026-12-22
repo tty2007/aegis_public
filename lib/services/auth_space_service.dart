@@ -342,13 +342,13 @@ class AuthSpaceService extends ChangeNotifier {
         // 后台静默归集遗留待办与日程，不阻塞登录与首屏跳转
         unawaited(_migrateMyItemsToSpace(spaceId!).catchError((_) {}));
 
-        // 并发查询空间邀请码、关系类型与同空间成员
+        // 并发查询空间邀请码、过期时间、关系类型与同空间成员
         final results = await Future.wait([
           dio.get(
             "/spaces",
             queryParameters: {
               "id": "eq.$spaceId",
-              "select": "id,invite_code,relation_type",
+              "select": "id,invite_code,invite_expires_at,relation_type",
             },
           ),
           dio.get(
@@ -360,10 +360,12 @@ class AuthSpaceService extends ChangeNotifier {
           ),
         ]);
 
+        String? expiresAtRaw;
         final spList = results[0].data as List;
         if (spList.isNotEmpty) {
           final spRow = spList.first as Map;
           inviteCode = spRow["invite_code"]?.toString();
+          expiresAtRaw = spRow["invite_expires_at"]?.toString();
           final isRecentlyMutated = _lastRelationMutatedAt != null &&
               DateTime.now().difference(_lastRelationMutatedAt!).inSeconds < 4;
           if (!isRecentlyMutated) {
@@ -389,6 +391,35 @@ class AuthSpaceService extends ChangeNotifier {
         }
         partnerId = foundPartnerId;
         rawPartnerNickname = foundPartnerName;
+
+        // 若当前是单人空间，且邀请码为空、无过期时间或已过期，自动换新并顺延 24 小时
+        if (partnerId == null) {
+          final codeMissing = inviteCode == null || inviteCode!.trim().isEmpty;
+          final expiresAt = expiresAtRaw != null && expiresAtRaw.isNotEmpty
+              ? DateTime.tryParse(expiresAtRaw)?.toUtc()
+              : null;
+          final isExpired =
+              expiresAt == null || !expiresAt.isAfter(DateTime.now().toUtc());
+
+          if (codeMissing || isExpired) {
+            final newCode = _generateSecureInviteCode();
+            final newExpiresAt = DateTime.now()
+                .toUtc()
+                .add(const Duration(hours: 24))
+                .toIso8601String();
+            try {
+              await _restDio(prefer: "return=minimal").patch(
+                "/spaces",
+                queryParameters: {"id": "eq.$spaceId"},
+                data: {
+                  "invite_code": newCode,
+                  "invite_expires_at": newExpiresAt,
+                },
+              );
+              inviteCode = newCode;
+            } catch (_) {}
+          }
+        }
       }
 
       await _persistSpaceCache();
