@@ -9,12 +9,14 @@ import '../core/app_settings.dart';
 import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
+import '../widgets/christmas_decor.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/vivid_progress_ring.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
 import '../services/desktop_widget_service.dart';
 import '../widgets/aegis_date_time_picker.dart';
+import '../widgets/fireworks_overlay.dart';
 
 typedef TodoItem = Map<String, dynamic>;
 
@@ -874,6 +876,9 @@ class _TodoPageState extends State<TodoPage>
 
     if (newState) {
       unawaited(HapticEngine.instance.completeDoubleTap());
+      if (ChristmasSeason.isActive && mounted) {
+        FireworksOverlay.show(context);
+      }
       _celebrateTimers[id]?.cancel();
       _celebratingIds.add(id);
       _celebrateTimers[id] = Timer(const Duration(milliseconds: 480), () {

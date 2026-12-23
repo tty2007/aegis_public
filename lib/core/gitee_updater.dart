@@ -68,6 +68,29 @@ class GiteeUpdater {
     return "android";
   }
 
+  String _sanitizeVerTag(String version) {
+    return version
+        .trim()
+        .replaceFirst(RegExp(r'^[vV]'), '')
+        .replaceAll('+', '_b')
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+  }
+
+  Future<String> _getApkSavePath(String verTag) async {
+    final dir = await getTemporaryDirectory();
+    return "${dir.path}/aegis_v$verTag.apk";
+  }
+
+  /// 检查本地是否已存在对应版本的完整 APK 安装包
+  Future<bool> hasDownloadedApk(UpdateInfo info) async {
+    if (!enableSelfUpdate || kIsWeb || !Platform.isAndroid) return false;
+    final verTag = _sanitizeVerTag(info.version);
+    if (verTag.isEmpty) return false;
+    final file = File(await _getApkSavePath(verTag));
+    if (!await file.exists()) return false;
+    return (await file.length()) > 0;
+  }
+
   /// 从 Supabase app_config 表检测新版本（支持主版本号、预发布后缀及 +构建号比对）
   Future<UpdateInfo?> checkForUpdate() async {
     if (!enableSelfUpdate) {
@@ -155,7 +178,7 @@ class GiteeUpdater {
     }
   }
 
-  /// 下载 APK 安装包并调起系统安装器（同时兼容传入 String 下载链接或 UpdateInfo 对象）
+  /// 下载 APK 安装包并调起系统安装器（若本地已有同版本完整安装包则直接安装，不再重复下载）
   Future<void> downloadAndInstall(
       dynamic target, [
         void Function(int progress)? onProgress,
@@ -163,28 +186,76 @@ class GiteeUpdater {
     final String url = target is UpdateInfo
         ? target.downloadUrl
         : target.toString().trim();
-    final String verTag = target is UpdateInfo
-        ? target.version.replaceAll('+', '_b')
-        : DateTime.now().millisecondsSinceEpoch.toString();
 
     if (!enableSelfUpdate || url.isEmpty) return;
 
-    final dir = await getTemporaryDirectory();
-    final savePath = "${dir.path}/aegis_v$verTag.apk";
-    final file = File(savePath);
-    if (await file.exists()) {
-      await file.delete();
+    String verTag;
+    if (target is UpdateInfo) {
+      verTag = _sanitizeVerTag(target.version);
+    } else if (latestUpdate.value != null &&
+        latestUpdate.value!.downloadUrl == url) {
+      verTag = _sanitizeVerTag(latestUpdate.value!.version);
+    } else {
+      verTag = "url_${url.hashCode.abs()}";
     }
 
-    await Dio().download(
-      url,
-      savePath,
-      onReceiveProgress: (received, total) {
-        if (total > 0 && onProgress != null) {
-          onProgress(((received / total) * 100).round().clamp(0, 100));
+    final dir = await getTemporaryDirectory();
+    final savePath = "${dir.path}/aegis_v$verTag.apk";
+    final tempPath = "$savePath.tmp";
+    final apkFile = File(savePath);
+
+    // 1. 本地已有同版本完整安装包 -> 直接调起安装器
+    if (await apkFile.exists()) {
+      final len = await apkFile.length();
+      if (len > 0) {
+        onProgress?.call(100);
+        await OpenFilex.open(savePath);
+        return;
+      }
+      await apkFile.delete();
+    }
+
+    // 2. 清理残留的临时文件与旧版本 APK
+    final tempFile = File(tempPath);
+    if (await tempFile.exists()) {
+      await tempFile.delete();
+    }
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            entity.path.endsWith('.apk') &&
+            entity.path != savePath) {
+          try {
+            await entity.delete();
+          } catch (_) {}
         }
-      },
-    );
+      }
+    } catch (_) {}
+
+    // 3. 先下载到 .tmp 临时文件，下载完成后再原子重命名为正式 .apk
+    try {
+      await Dio().download(
+        url,
+        tempPath,
+        onReceiveProgress: (received, total) {
+          if (total > 0 && onProgress != null) {
+            onProgress(((received / total) * 100).round().clamp(0, 100));
+          }
+        },
+      );
+
+      if (!await tempFile.exists() || await tempFile.length() <= 0) {
+        throw "安装包下载不完整，请重试";
+      }
+      await tempFile.rename(savePath);
+    } catch (_) {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
 
     await OpenFilex.open(savePath);
   }

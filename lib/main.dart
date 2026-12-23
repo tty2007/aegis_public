@@ -12,6 +12,7 @@ import 'services/cloud_todo_service.dart';
 import 'services/haptic_engine.dart';
 import 'services/inbox_service.dart';
 import 'services/notification_service.dart';
+import 'widgets/christmas_decor.dart';
 import 'widgets/golden_toast.dart';
 import 'widgets/inbox_sheet.dart';
 import 'widgets/tips_banner.dart';
@@ -405,6 +406,9 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       listenable: Listenable.merge([_auth, InboxService.instance]),
       builder: (context, _) {
         final hasUnread = InboxService.instance.hasUnread;
+        final showNudge = AppConstants.enableVoiceMemo && _auth.hasPartner;
+        // 为左右两侧预留对称安全间距，防止长文案压到 Logo 或按钮
+        final double centerSidePad = showNudge ? 88.0 : 80.0;
 
         return AnimatedContainer(
           duration: const Duration(milliseconds: 260),
@@ -423,70 +427,89 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: SizedBox(
                   height: 56,
-                  child: Row(
+                  child: Stack(
+                    alignment: Alignment.center,
                     children: [
-                      const Text(
-                        "Aegis",
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: "sans-serif",
+                      // 1. 居中层：TipsBanner 始终锚定整个顶栏正中
+                      Padding(
+                        padding:
+                        EdgeInsets.symmetric(horizontal: centerSidePad),
+                        child: AnimatedSize(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.center,
+                          child: TipsBanner(settings: widget.settings),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: AnimatedSize(
-                            duration: const Duration(milliseconds: 280),
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.centerLeft,
-                            child: TipsBanner(settings: widget.settings),
+
+                      // 2. 左侧层：Aegis + 圣诞帽（整个帽子可点击）
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ChristmasHatLogo(
+                          enabled: ChristmasSeason.isActive,
+                          hatSize: 30,
+                          offset: const Offset(-14, -14),
+                          child: const Text(
+                            "Aegis",
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: "sans-serif",
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        tooltip: "消息收件箱",
-                        constraints:
-                        const BoxConstraints(minWidth: 34, minHeight: 34),
-                        padding: EdgeInsets.zero,
-                        onPressed: () => showInboxSheet(context),
-                        icon: Stack(
-                          clipBehavior: Clip.none,
+
+                      // 3. 右侧层：收件箱 + 轻敲按钮
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.notifications_none_rounded,
-                                size: 22),
-                            if (hasUnread)
-                              const Positioned(
-                                right: -1,
-                                top: -1,
-                                child: PulsingDot(size: 8),
+                            IconButton(
+                              tooltip: "消息收件箱",
+                              constraints: const BoxConstraints(
+                                  minWidth: 34, minHeight: 34),
+                              padding: EdgeInsets.zero,
+                              onPressed: () => showInboxSheet(context),
+                              icon: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  const Icon(Icons.notifications_none_rounded,
+                                      size: 22),
+                                  if (hasUnread)
+                                    const Positioned(
+                                      right: -1,
+                                      top: -1,
+                                      child: PulsingDot(size: 8),
+                                    ),
+                                ],
                               ),
+                            ),
+                            if (showNudge) ...[
+                              const SizedBox(width: 4),
+                              PartnerNudgeButton(
+                                myRole: "tong",
+                                onSendNudge: () async {
+                                  final valid = await SessionKeeper.instance
+                                      .ensureValidSession();
+                                  if (!valid) {
+                                    if (mounted) {
+                                      showGoldenToast(
+                                        context,
+                                        "登录状态已过期",
+                                        "请重新登录后再发送轻敲",
+                                      );
+                                    }
+                                    throw StateError("session_expired");
+                                  }
+                                  await _cloud.sendNudge("tong");
+                                },
+                              ),
+                            ],
                           ],
                         ),
                       ),
-                      if (AppConstants.enableVoiceMemo && _auth.hasPartner) ...[
-                        const SizedBox(width: 4),
-                        PartnerNudgeButton(
-                          myRole: "tong",
-                          onSendNudge: () async {
-                            final valid = await SessionKeeper.instance
-                                .ensureValidSession();
-                            if (!valid) {
-                              if (mounted) {
-                                showGoldenToast(
-                                  context,
-                                  "登录状态已过期",
-                                  "请重新登录后再发送轻敲",
-                                );
-                              }
-                              throw StateError("session_expired");
-                            }
-                            await _cloud.sendNudge("tong");
-                          },
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -1401,6 +1424,10 @@ class _MainHomeScreenState extends State<MainHomeScreen>
               ),
             ),
           ),
+          if (ChristmasSeason.isActive)
+            const Positioned.fill(
+              child: ChristmasSnowOverlay(flakeCount: 38),
+            ),
         ],
       ),
     );

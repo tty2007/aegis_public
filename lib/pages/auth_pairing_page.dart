@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/auth_space_service.dart';
+import '../widgets/christmas_decor.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
@@ -118,7 +119,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     }
   }
 
-  /// 检测剪贴板中是否复制了好友发来的 #XXXXXX# 口令
+  /// 检测剪贴板中是否复制了好友发来的 #XXXXXXXX# 口令
   Future<void> _checkClipboardInvite() async {
     if (!_auth.isLoggedIn || _auth.hasPartner || !mounted) return;
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
@@ -351,8 +352,8 @@ class _AuthPairingPageState extends State<AuthPairingPage>
   Future<void> _handleJoinByCode([String? overrideCode]) async {
     FocusScope.of(context).unfocus();
     final code = (overrideCode ?? _codeCtrl.text.trim()).toUpperCase();
-    if (code.length != 6) {
-      _showBubbleError("请输入 6 位邀请码");
+    if (code.length != 8) {
+      _showBubbleError("请输入 8 位邀请码");
       return;
     }
     _recoverHappyMood();
@@ -513,6 +514,12 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                 ),
               ),
             ),
+
+            // 圣诞限定全屏轻飘雪（不拦截触摸事件）
+            if (ChristmasSeason.isActive)
+              const Positioned.fill(
+                child: ChristmasSnowOverlay(flakeCount: 38),
+              ),
           ],
         ),
       ),
@@ -726,14 +733,19 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 顶部笑脸/哭脸 Logo + 左侧小尖角打字机气泡
+        // 顶部笑脸/哭脸 Logo（圣诞期间戴帽） + 左侧小尖角打字机气泡
         Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _MoodLogoBadge(
-              moodAnimation: _moodCtrl,
-              isDark: isDark,
+            ChristmasHatLogo(
+              enabled: ChristmasSeason.isActive,
+              hatSize: 38,
+              offset: const Offset(2, -10),
+              child: _MoodLogoBadge(
+                moodAnimation: _moodCtrl,
+                isDark: isDark,
+              ),
             ),
             const SizedBox(width: 10),
             _LogoTypewriterBubble(
@@ -1087,7 +1099,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                       ),
                       const SizedBox(height: 3),
                       SelectableText(
-                        _auth.inviteCode ?? "------",
+                        _auth.inviteCode ?? "--------",
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,

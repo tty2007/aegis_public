@@ -9,6 +9,7 @@ import '../widgets/fluent_motion.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/aegis_date_time_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 class SettingPage extends StatefulWidget {
   final AppSettings settings;
@@ -146,7 +147,7 @@ class _SettingPageState extends State<SettingPage> {
                       "二、设备权限调用说明",
                       "1. 麦克风权限（RECORD_AUDIO）：仅在您主动点击或按住语音悬浮球录入待办/日程时调用，录音文件在完成语音转文字后立即从本地删除，不会留存原始音频。\n"
                           "2. 通知与闹钟权限：用于发送待办截止提醒、日程闹钟及搭档轻敲通知，您可随时在系统设置或本应用内关闭。\n"
-                          "3. 剪贴板读取：仅在您打开配对页面时本地检测是否包含 6 位空间邀请码，不会上传剪贴板内容。",
+                          "3. 剪贴板读取：仅在您打开配对页面时本地检测是否包含 8 位空间邀请码，不会上传剪贴板内容。",
                       textColor,
                     ),
                     _policySection(
@@ -210,7 +211,9 @@ class _SettingPageState extends State<SettingPage> {
       if (info == null) {
         showGoldenToast(context, "已是最新版本", "当前为 v${AppConstants.appVersion}");
       } else {
-        _showUpdateDialog(info);
+        final alreadyDownloaded = await _updater.hasDownloadedApk(info);
+        if (!mounted) return;
+        _showUpdateDialog(info, alreadyDownloaded: alreadyDownloaded);
       }
     } catch (e) {
       if (mounted) showGoldenToast(context, "检查更新失败", "$e");
@@ -303,9 +306,11 @@ class _SettingPageState extends State<SettingPage> {
     );
   }
 
-  void _showUpdateDialog(ReleaseInfo info) {
-    int progress = 0;
+  void _showUpdateDialog(ReleaseInfo info, {bool alreadyDownloaded = false}) {
+    int progress = alreadyDownloaded ? 100 : 0;
     bool downloading = false;
+    bool readyToInstall = alreadyDownloaded;
+
     showGeneralDialog(
       context: context,
       barrierDismissible: false,
@@ -329,6 +334,16 @@ class _SettingPageState extends State<SettingPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(info.changelog),
+              if (readyToInstall && !downloading) ...[
+                const SizedBox(height: 12),
+                Text(
+                  "安装包已下载完成，点击即可直接安装",
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
               if (downloading) ...[
                 const SizedBox(height: 16),
                 LinearProgressIndicator(value: progress / 100.0),
@@ -340,19 +355,39 @@ class _SettingPageState extends State<SettingPage> {
           actions: [
             if (!downloading)
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text("暂不更新")),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text("暂不更新"),
+              ),
             FilledButton(
               onPressed: downloading
                   ? null
                   : () async {
                 setDlgState(() => downloading = true);
-                await _updater.downloadAndInstall(info.apkUrl, (p) {
-                  setDlgState(() => progress = p);
-                });
-                if (ctx.mounted) Navigator.pop(ctx);
+                try {
+                  await _updater.downloadAndInstall(info, (p) {
+                    if (ctx.mounted) {
+                      setDlgState(() => progress = p);
+                    }
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setDlgState(() {
+                      downloading = false;
+                      readyToInstall = false;
+                      progress = 0;
+                    });
+                  }
+                  if (mounted) {
+                    showGoldenToast(context, "更新失败", "$e");
+                  }
+                }
               },
-              child: Text(downloading ? "下载中..." : "立即更新"),
+              child: Text(
+                downloading
+                    ? (readyToInstall ? "正在启动..." : "下载中...")
+                    : (readyToInstall ? "立即安装" : "立即更新"),
+              ),
             ),
           ],
         ),
@@ -395,6 +430,16 @@ class _SettingPageState extends State<SettingPage> {
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text("知道了"),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final opened = await openAppSettings();
+              if (!opened && mounted) {
+                showGoldenToast(context, "无法打开系统设置", "请手动前往系统「应用信息」中配置");
+              }
+            },
+            child: const Text("前往系统设置"),
           ),
         ],
       ),
