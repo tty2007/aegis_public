@@ -920,6 +920,17 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       }
     };
 
+    WeatherService.instance.onSyncMyWeather = (snap) async {
+      if (!_auth.hasPartner) return;
+      try {
+        final valid = await SessionKeeper.instance.ensureValidSession();
+        if (!valid) return;
+        await _cloud.syncMyWeather(snap);
+      } catch (e) {
+        debugPrint("[WeatherSync] upload failed: $e");
+      }
+    };
+
     _loadLocalCache();
     unawaited(_resumeAndSync());
     unawaited(_loadVoiceFabOffset());
@@ -1003,6 +1014,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     _widgetClickSub?.cancel();
     widget.settings.onSyncCustomTips = null;
     widget.settings.onSyncMyStatus = null;
+    WeatherService.instance.onSyncMyWeather = null;
     _syncTimer?.cancel();
     RealtimeSyncService.instance.stop();
     super.dispose();
@@ -1083,6 +1095,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
 
         // 解绑或切换搭档时立即清空上一位的状态与贴士，并归零同步时间戳
         widget.settings.replacePartnerStatus(null, 0.0);
+        WeatherService.instance.replacePartnerWeather(null, 0.0);
         widget.settings.replacePartnerTips(const [], 0.0);
 
         // 立刻向新空间补发一次心跳，并重连 Realtime 订阅
@@ -1189,6 +1202,24 @@ class _MainHomeScreenState extends State<MainHomeScreen>
               }
             }
             widget.settings.replacePartnerStatus(remoteStatus, ts);
+            continue;
+          }
+
+          // 持续状态：搭档当地天气（不受 _spaceBoundTs 拦截）
+          if (title == "__AEGIS_WEATHER_SYNC__") {
+            final rawNote = (r["note"] ?? "").toString().trim();
+            WeatherSnapshot? remoteWeather;
+            if (rawNote.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(rawNote);
+                if (decoded is Map<String, dynamic>) {
+                  remoteWeather = WeatherSnapshot.fromJson(decoded);
+                }
+              } catch (e) {
+                debugPrint("[WeatherSync] parse error: $e");
+              }
+            }
+            WeatherService.instance.replacePartnerWeather(remoteWeather, ts);
             continue;
           }
 

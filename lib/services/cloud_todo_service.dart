@@ -5,6 +5,7 @@ import '../core/app_settings.dart';
 import '../core/constants.dart';
 import '../core/session_keeper.dart';
 import 'auth_space_service.dart';
+import 'weather_service.dart';
 
 typedef TodoMap = Map<String, dynamic>;
 
@@ -245,6 +246,43 @@ class CloudTodoService {
           "owner_id": userId,
           "source": "todo",
           "title": "__AEGIS_STATUS_SYNC__",
+          "note": payload,
+          "is_done": true,
+          "updated_at": nowIso,
+        },
+      );
+    }
+  }
+
+  /// 静默同步本机脱敏天气摘要至双人空间（供搭档收件箱天气问候使用）
+  Future<void> syncMyWeather(WeatherSnapshot? snap) async {
+    final spaceId = _auth.spaceId;
+    final userId = _auth.userId;
+    if (!_auth.isLoggedIn || spaceId == null || userId == null) return;
+
+    final payload = snap == null ? "" : jsonEncode(snap.toJson());
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final dio = _buildDio(prefer: "return=representation");
+
+    final patchResp = await dio.patch(
+      "?space_id=eq.$spaceId&owner_id=eq.$userId&title=eq.__AEGIS_WEATHER_SYNC__",
+      data: {
+        "note": payload,
+        "updated_at": nowIso,
+        "is_done": true,
+      },
+    );
+
+    final updatedList =
+        patchResp.data is List ? patchResp.data as List : const [];
+    if (updatedList.isEmpty) {
+      await _buildDio(prefer: "return=minimal").post(
+        "",
+        data: {
+          "space_id": spaceId,
+          "owner_id": userId,
+          "source": "todo",
+          "title": "__AEGIS_WEATHER_SYNC__",
           "note": payload,
           "is_done": true,
           "updated_at": nowIso,

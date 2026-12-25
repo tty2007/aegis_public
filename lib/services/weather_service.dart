@@ -204,6 +204,9 @@ class WeatherService extends ChangeNotifier {
 
   static const String _kWeatherCacheKey = "aegis_weather_cache_v1";
   static const String _kGeoCacheKey = "aegis_weather_geo_v1";
+  static const String _kPartnerWeatherKey = "aegis_partner_weather_v1";
+  static const String _kPartnerWeatherSyncTsKey =
+      "aegis_partner_weather_sync_ts_v1";
   static const int _geoCacheTtlHours = 12;
 
   final Dio _dio = Dio(
@@ -214,10 +217,25 @@ class WeatherService extends ChangeNotifier {
   );
 
   WeatherSnapshot? _current;
+  WeatherSnapshot? _partnerWeather;
+  double _lastPartnerWeatherSyncTs = 0.0;
   bool _loading = false;
   Future<WeatherSnapshot?>? _inFlight;
 
+  /// 当本机天气更新后触发静默同步至双人空间
+  Future<void> Function(WeatherSnapshot? snap)? onSyncMyWeather;
+
   WeatherSnapshot? get current => _current;
+
+  /// 搭档当地天气（仅当 6 小时内有同步时有效，避免展示陈旧温度）
+  WeatherSnapshot? get partnerWeather {
+    if (_partnerWeather == null) return null;
+    if (DateTime.now().difference(_partnerWeather!.fetchedAt).inHours >= 6) {
+      return null;
+    }
+    return _partnerWeather;
+  }
+
   bool get isLoading => _loading;
 
   /// 初始化时加载本地缓存（零网络请求）
@@ -229,10 +247,47 @@ class WeatherService extends ChangeNotifier {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           _current = WeatherSnapshot.fromJson(decoded);
-          notifyListeners();
         }
       }
+      final rawPartner = prefs.getString(_kPartnerWeatherKey);
+      if (rawPartner != null && rawPartner.isNotEmpty) {
+        final decodedPartner = jsonDecode(rawPartner);
+        if (decodedPartner is Map<String, dynamic>) {
+          _partnerWeather = WeatherSnapshot.fromJson(decodedPartner);
+        }
+      }
+      _lastPartnerWeatherSyncTs =
+          prefs.getDouble(_kPartnerWeatherSyncTsKey) ?? 0.0;
+      notifyListeners();
     } catch (_) {}
+  }
+
+  /// 静默更新搭档当地天气（不弹通知、不进收件箱）
+  void replacePartnerWeather(WeatherSnapshot? remote, double remoteTs) {
+    if (remote == null && remoteTs == 0.0) {
+      final had = _partnerWeather != null;
+      _partnerWeather = null;
+      _lastPartnerWeatherSyncTs = 0.0;
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.remove(_kPartnerWeatherKey);
+        prefs.setDouble(_kPartnerWeatherSyncTsKey, 0.0);
+      });
+      if (had) notifyListeners();
+      return;
+    }
+
+    if (remoteTs < _lastPartnerWeatherSyncTs && _partnerWeather != null) return;
+    _lastPartnerWeatherSyncTs = remoteTs;
+    _partnerWeather = remote;
+    SharedPreferences.getInstance().then((prefs) {
+      if (remote == null) {
+        prefs.remove(_kPartnerWeatherKey);
+      } else {
+        prefs.setString(_kPartnerWeatherKey, jsonEncode(remote.toJson()));
+      }
+      prefs.setDouble(_kPartnerWeatherSyncTsKey, remoteTs);
+    });
+    notifyListeners();
   }
 
   /// 将经纬度按 0.05°（约 5km）取整，用于共享缓存键与隐私保护
@@ -529,6 +584,7 @@ class WeatherService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kWeatherCacheKey, jsonEncode(snap.toJson()));
     } catch (_) {}
+    unawaited(onSyncMyWeather?.call(snap));
   }
 }
 

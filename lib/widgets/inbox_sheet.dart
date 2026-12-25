@@ -455,51 +455,54 @@ class _WeatherCareBannerState extends State<_WeatherCareBanner> {
     final tempStr =
         snap.temperatureC != null ? " ${snap.temperatureC!.round()}°C" : "";
     final partner = AuthSpaceService.instance.partnerNickname ?? "搭档";
+    final place = snap.cityName.trim().isNotEmpty
+        ? "（${snap.cityName.trim()}）"
+        : "";
 
     if (snap.kind.isRain || snap.kind == WeatherKind.thunder) {
       return (
         Icons.umbrella_rounded,
-        "${snap.conditionText}$tempStr · 轻敲提醒$partner带伞？",
-        "下雨啦，出门记得带伞别淋湿呀",
+        "$partner那边$place${snap.conditionText}$tempStr · 提醒带伞？",
+        "看你那边正在下雨，出门记得带伞别淋湿呀",
         isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
       );
     }
     if (snap.kind.isSnow) {
       return (
         Icons.ac_unit_rounded,
-        "${snap.conditionText}$tempStr · 提醒$partner保暖防滑",
-        "下雪啦，路上小心慢行记得多穿点",
+        "$partner那边$place${snap.conditionText}$tempStr · 提醒保暖防滑",
+        "看你那边下雪啦，路上小心慢行记得多穿点",
         isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0EA5E9),
       );
     }
     if (snap.kind == WeatherKind.wind) {
       return (
         Icons.air_rounded,
-        "今天大风$tempStr · 提醒$partner防风添衣",
-        "外面风挺大的，记得穿暖一点",
+        "$partner那边$place大风$tempStr · 提醒防风添衣",
+        "看你那边风挺大的，记得穿暖一点",
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
       );
     }
     if (snap.kind == WeatherKind.fog) {
       return (
         Icons.cloud_outlined,
-        "${snap.conditionText}$tempStr · 提醒$partner外出注意防护",
-        "今天有点雾/霾，出门记得注意防护",
+        "$partner那边$place${snap.conditionText}$tempStr · 提醒外出防护",
+        "看你那边有点雾/霾，出门记得注意防护",
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
       );
     }
     if (snap.temperatureC != null && snap.temperatureC! <= 8) {
       return (
         Icons.thermostat_rounded,
-        "气温较低$tempStr · 轻敲提醒$partner多穿点",
-        "天气有点凉啦，记得添件衣服别着凉",
+        "$partner那边$place气温较低$tempStr · 提醒多穿点",
+        "看你那边天气有点凉啦，记得添件衣服别着凉",
         isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
       );
     }
     return (
       snap.isDay ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded,
-      "${snap.conditionText}$tempStr · 给$partner发个轻敲问候？",
-      "今天天气不错，顺手敲你一下问个好",
+      "$partner那边$place${snap.conditionText}$tempStr · 发个轻敲问候？",
+      "今天你那边天气不错，顺手敲你一下问个好",
       isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
     );
   }
@@ -541,7 +544,8 @@ class _WeatherCareBannerState extends State<_WeatherCareBanner> {
         if (!AuthSpaceService.instance.hasPartner) {
           return const SizedBox.shrink();
         }
-        final snap = WeatherService.instance.current;
+        // 严格只读取搭档同步过来的当地天气，绝不用本机天气冒充
+        final snap = WeatherService.instance.partnerWeather;
         if (snap == null) return const SizedBox.shrink();
 
         final (icon, hint, msg, color) = _buildCareMeta(snap, isDark);
