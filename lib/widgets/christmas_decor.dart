@@ -33,6 +33,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final List<_SnowFlake> _flakes;
+  final List<_SnowLanding> _landings = [];
   final Random _rand = Random();
   double _elapsed = 0;
 
@@ -48,9 +49,32 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
       for (final f in _flakes) {
         f.y += f.speed;
         f.angle += f.spinSpeed;
-        if (f.y > 1.05) {
+        if (f.y >= f.landY) {
+          // 落到地面时生成柔和的雪花落点涟漪/冰晶微光
+          if (_landings.length < 22) {
+            final landX =
+                (f.x + sin(_elapsed * f.swayFreq + f.phase) * f.swayAmp)
+                    .clamp(0.02, 0.98);
+            _landings.add(
+              _SnowLanding(
+                x: landX,
+                y: f.landY.clamp(0.88, 0.99),
+                maxRadius: (f.isCrystal ? 9.5 : 6.0) + _rand.nextDouble() * 5.0,
+                speed: 0.012 + _rand.nextDouble() * 0.009,
+                isCrystal: f.isCrystal,
+              ),
+            );
+          }
           f.y = -0.05;
           f.x = _rand.nextDouble();
+          f.landY = 0.88 + _rand.nextDouble() * 0.11;
+        }
+      }
+
+      for (int i = _landings.length - 1; i >= 0; i--) {
+        _landings[i].life += _landings[i].speed;
+        if (_landings[i].life >= 1.0) {
+          _landings.removeAt(i);
         }
       }
     });
@@ -89,6 +113,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
             size: Size.infinite,
             painter: _SnowPainter(
               flakes: _flakes,
+              landings: _landings,
               elapsed: _elapsed,
               isDark: isDark,
             ),
@@ -102,6 +127,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
 class _SnowFlake {
   double x; // 0~1
   double y; // 0~1
+  double landY; // 落地高度 0.88~0.99，制造地面前后景深
   double angle;
   final double radius;
   final double speed;
@@ -115,6 +141,7 @@ class _SnowFlake {
   _SnowFlake({
     required this.x,
     required this.y,
+    required this.landY,
     required this.angle,
     required this.radius,
     required this.speed,
@@ -127,36 +154,51 @@ class _SnowFlake {
   });
 
   factory _SnowFlake.random(Random r) {
-    final isCrystal = r.nextDouble() < 0.62;
     return _SnowFlake(
       x: r.nextDouble(),
       y: r.nextDouble(),
+      landY: 0.88 + r.nextDouble() * 0.11,
       angle: r.nextDouble() * pi * 2,
-      radius: isCrystal
-          ? (4.2 + r.nextDouble() * 4.0)
-          : (1.6 + r.nextDouble() * 1.8),
-      speed: isCrystal
-          ? (0.0009 + r.nextDouble() * 0.0014)
-          : (0.0006 + r.nextDouble() * 0.0010),
+      radius: 3.4 + r.nextDouble() * 4.8,
+      speed: 0.0007 + r.nextDouble() * 0.0014,
       spinSpeed: (r.nextDouble() - 0.5) * 0.022,
       swayAmp: 0.008 + r.nextDouble() * 0.018,
       swayFreq: 0.6 + r.nextDouble() * 1.1,
       phase: r.nextDouble() * pi * 2,
-      alpha: isCrystal
-          ? (0.38 + r.nextDouble() * 0.42)
-          : (0.24 + r.nextDouble() * 0.30),
-      isCrystal: isCrystal,
+      alpha: 0.32 + r.nextDouble() * 0.48,
+      isCrystal: true,
     );
   }
 }
 
+/// 雪花触地后的轻盈落点效果：柔和雪团晕 + 霜花扩散环 + 微尘星屑
+class _SnowLanding {
+  final double x;
+  final double y;
+  final double maxRadius;
+  final double speed;
+  final bool isCrystal;
+  double life; // 0 -> 1
+
+  _SnowLanding({
+    required this.x,
+    required this.y,
+    required this.maxRadius,
+    required this.speed,
+    required this.isCrystal,
+    this.life = 0.0,
+  });
+}
+
 class _SnowPainter extends CustomPainter {
   final List<_SnowFlake> flakes;
+  final List<_SnowLanding> landings;
   final double elapsed;
   final bool isDark;
 
   _SnowPainter({
     required this.flakes,
+    required this.landings,
     required this.elapsed,
     required this.isDark,
   });
@@ -197,22 +239,75 @@ class _SnowPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final baseColor = isDark ? Colors.white : const Color(0xFF9EC5E3);
     final crystalPaint = Paint();
-    final dotPaint = Paint()..style = PaintingStyle.fill;
 
+    // 1. 飘落的六角雪花
     for (final f in flakes) {
       final dx = (f.x + sin(elapsed * f.swayFreq + f.phase) * f.swayAmp) *
           size.width;
       final dy = f.y * size.height;
       final effectiveAlpha = isDark ? f.alpha * 0.65 : f.alpha * 0.72;
-      final color = baseColor.withValues(alpha: effectiveAlpha);
+      crystalPaint.color = baseColor.withValues(alpha: effectiveAlpha);
+      _drawCrystal(canvas, Offset(dx, dy), f.radius, f.angle, crystalPaint);
+    }
 
-      if (f.isCrystal) {
-        crystalPaint.color = color;
-        _drawCrystal(canvas, Offset(dx, dy), f.radius, f.angle, crystalPaint);
-      } else {
-        dotPaint.color = color;
-        canvas.drawCircle(Offset(dx, dy), f.radius, dotPaint);
-      }
+    // 2. 底部极淡积雪光晕衬底
+    final groundRect = Rect.fromLTWH(
+      0,
+      size.height * 0.90,
+      size.width,
+      size.height * 0.10,
+    );
+    canvas.drawRect(
+      groundRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            (isDark ? Colors.white : const Color(0xFF9EC5E3))
+                .withValues(alpha: isDark ? 0.06 : 0.10),
+          ],
+        ).createShader(groundRect),
+    );
+
+    // 3. 落地效果：柔和雪团晕 + 霜花扩散环
+    final ringPaint = Paint()..style = PaintingStyle.stroke;
+    final puffPaint = Paint()..style = PaintingStyle.fill;
+    final snowAccent = isDark ? Colors.white : const Color(0xFF7FB3D9);
+
+    for (final l in landings) {
+      final fade = pow(1.0 - l.life, 1.35).toDouble();
+      if (fade <= 0.02) continue;
+
+      final cx = l.x * size.width;
+      final cy = l.y * size.height;
+
+      // 落地小雪团（先鼓起再慢慢融化）
+      final puffR = 2.6 + l.maxRadius * (0.28 + 0.35 * sin(l.life * pi));
+      final puffRect = Rect.fromCenter(
+        center: Offset(cx, cy),
+        width: puffR * 2.2,
+        height: puffR * 0.85,
+      );
+      puffPaint.shader = RadialGradient(
+        colors: [
+          snowAccent.withValues(alpha: fade * (isDark ? 0.42 : 0.48)),
+          snowAccent.withValues(alpha: 0.0),
+        ],
+      ).createShader(puffRect);
+      canvas.drawOval(puffRect, puffPaint);
+
+      // 柔和霜花椭圆涟漪
+      final rx = 2.2 + l.maxRadius * l.life;
+      final ry = rx * 0.28;
+      ringPaint
+        ..strokeWidth = 0.65 + fade * 0.55
+        ..color = snowAccent.withValues(alpha: fade * (isDark ? 0.32 : 0.38));
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2),
+        ringPaint,
+      );
     }
   }
 

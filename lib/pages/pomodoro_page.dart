@@ -335,7 +335,11 @@ class _PomodoroPageState extends State<PomodoroPage>
       unawaited(SystemSound.play(SystemSoundType.alert));
     }
     if (widget.settings.pomodoroVibrate) {
-      HapticFeedback.heavyImpact();
+      unawaited(() async {
+        await HapticFeedback.mediumImpact();
+        await Future.delayed(const Duration(milliseconds: 110));
+        await HapticFeedback.lightImpact();
+      }());
     }
     _rippleCtrl.forward(from: 0.0);
 
@@ -616,22 +620,71 @@ class _PomodoroPageState extends State<PomodoroPage>
         ),
         StaggeredEntrance(
           index: 1,
-          child: GlassCard(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-            child: Column(
-              children: [
-                _ChronographDialView(
-                  remainSecs: _remainSecs,
-                  totalSecs: _totalSecs,
-                  isRunning: _isRunning,
-                  isRestPhase: _isRestPhase,
-                  targetTimeText: _formatTargetTime(),
-                  pulseAnim: _pulseAnim,
-                  auroraCtrl: _auroraCtrl,
-                  rippleCtrl: _rippleCtrl,
-                  handAnim: _handAnim,
-                  dialDiameter: 256,
-                ),
+          child: AnimatedScale(
+            scale: _isRunning ? 1.015 : 1.0,
+            duration: const Duration(milliseconds: 480),
+            curve: Curves.easeOutCubic,
+            child: GlassCard(
+              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+              child: Column(
+                children: [
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // 专注/休息完成时绽放的柔和翡翠光晕涟漪
+                      IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _rippleCtrl,
+                          builder: (context, _) {
+                            final t = _rippleCtrl.value;
+                            if (t <= 0.0 || t >= 1.0) {
+                              return const SizedBox.shrink();
+                            }
+                            final eased = Curves.easeOutCubic.transform(t);
+                            final fade = (1.0 - t).clamp(0.0, 1.0);
+                            final size = 210.0 + eased * 130.0;
+                            final ringColor = _isRestPhase
+                                ? const Color(0xFF38BDF8)
+                                : const Color(0xFF10B981);
+                            return Container(
+                              width: size,
+                              height: size,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: ringColor.withValues(
+                                    alpha: fade * 0.52,
+                                  ),
+                                  width: 2.0 + fade * 2.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: ringColor.withValues(
+                                      alpha: fade * 0.24,
+                                    ),
+                                    blurRadius: 24 * fade + 4,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      _ChronographDialView(
+                        remainSecs: _remainSecs,
+                        totalSecs: _totalSecs,
+                        isRunning: _isRunning,
+                        isRestPhase: _isRestPhase,
+                        targetTimeText: _formatTargetTime(),
+                        pulseAnim: _pulseAnim,
+                        auroraCtrl: _auroraCtrl,
+                        rippleCtrl: _rippleCtrl,
+                        handAnim: _handAnim,
+                        dialDiameter: 256,
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 20),
                 Wrap(
                   alignment: WrapAlignment.center,
@@ -752,6 +805,7 @@ class _PomodoroPageState extends State<PomodoroPage>
                       : const SizedBox.shrink(),
                 ),
               ],
+            ),
             ),
           ),
         ),

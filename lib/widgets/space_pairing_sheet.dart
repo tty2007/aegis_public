@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../core/constants.dart';
 import '../services/auth_space_service.dart';
 import 'golden_toast.dart';
+import 'pairing_celebration_overlay.dart';
 import 'space_relation_selector.dart';
 
 Future<void> showSpacePairingSheet(
@@ -219,6 +220,11 @@ class _SpacePairingSheetState extends State<_SpacePairingSheet> {
         unawaited(widget.onSyncNow!());
       }
       if (mounted) {
+        await PairingCelebrationOverlay.show(
+          context,
+          partnerName: auth.partnerNickname,
+        );
+        if (!mounted) return;
         showGoldenToast(
           context,
           "绑定二人空间成功",

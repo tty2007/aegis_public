@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../core/space_relation_theme.dart';
 import '../services/auth_space_service.dart';
+import '../services/cloud_todo_service.dart';
 import '../services/inbox_service.dart';
+import '../services/weather_service.dart';
 import 'golden_toast.dart';
 
 Future<void> showInboxSheet(BuildContext context) async {
@@ -206,6 +208,7 @@ class _InboxBottomSheet extends StatelessWidget {
             ),
           ),
           const Divider(height: 1),
+          const _WeatherCareBanner(),
           Expanded(
             child: ListenableBuilder(
               listenable: Listenable.merge([inbox, AuthSpaceService.instance]),
@@ -429,6 +432,176 @@ class _InboxBottomSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 收件箱顶部轻量「天气问候」提示条（有搭档且已获取天气时自动浮现，一键轻敲关心对方）
+class _WeatherCareBanner extends StatefulWidget {
+  const _WeatherCareBanner();
+
+  @override
+  State<_WeatherCareBanner> createState() => _WeatherCareBannerState();
+}
+
+class _WeatherCareBannerState extends State<_WeatherCareBanner> {
+  bool _sending = false;
+  bool _sent = false;
+
+  (IconData, String, String, Color) _buildCareMeta(
+    WeatherSnapshot snap,
+    bool isDark,
+  ) {
+    final tempStr =
+        snap.temperatureC != null ? " ${snap.temperatureC!.round()}°C" : "";
+    final partner = AuthSpaceService.instance.partnerNickname ?? "搭档";
+
+    if (snap.kind.isRain || snap.kind == WeatherKind.thunder) {
+      return (
+        Icons.umbrella_rounded,
+        "${snap.conditionText}$tempStr · 轻敲提醒$partner带伞？",
+        "下雨啦，出门记得带伞别淋湿呀",
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
+      );
+    }
+    if (snap.kind.isSnow) {
+      return (
+        Icons.ac_unit_rounded,
+        "${snap.conditionText}$tempStr · 提醒$partner保暖防滑",
+        "下雪啦，路上小心慢行记得多穿点",
+        isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0EA5E9),
+      );
+    }
+    if (snap.kind == WeatherKind.wind) {
+      return (
+        Icons.air_rounded,
+        "今天大风$tempStr · 提醒$partner防风添衣",
+        "外面风挺大的，记得穿暖一点",
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+      );
+    }
+    if (snap.kind == WeatherKind.fog) {
+      return (
+        Icons.cloud_outlined,
+        "${snap.conditionText}$tempStr · 提醒$partner外出注意防护",
+        "今天有点雾/霾，出门记得注意防护",
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+      );
+    }
+    if (snap.temperatureC != null && snap.temperatureC! <= 8) {
+      return (
+        Icons.thermostat_rounded,
+        "气温较低$tempStr · 轻敲提醒$partner多穿点",
+        "天气有点凉啦，记得添件衣服别着凉",
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
+      );
+    }
+    return (
+      snap.isDay ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded,
+      "${snap.conditionText}$tempStr · 给$partner发个轻敲问候？",
+      "今天天气不错，顺手敲你一下问个好",
+      isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+    );
+  }
+
+  Future<void> _sendCareNudge(String message) async {
+    if (_sending || _sent) return;
+    setState(() => _sending = true);
+    try {
+      final cloud = CloudTodoService();
+      await cloud.sendNudge("tong");
+      await InboxService.instance.addMessage(
+        type: InboxType.nudge,
+        title: "已发送天气问候",
+        body: message,
+        isSent: true,
+      );
+      if (mounted) {
+        setState(() => _sent = true);
+        showGoldenToast(context, "已轻敲提醒搭档", message);
+      }
+    } catch (e) {
+      if (mounted) {
+        showGoldenToast(context, "发送失败", "$e");
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AuthSpaceService.instance,
+        WeatherService.instance,
+      ]),
+      builder: (context, _) {
+        if (!AuthSpaceService.instance.hasPartner) {
+          return const SizedBox.shrink();
+        }
+        final snap = WeatherService.instance.current;
+        if (snap == null) return const SizedBox.shrink();
+
+        final (icon, hint, msg, color) = _buildCareMeta(snap, isDark);
+
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: isDark ? 0.14 : 0.08),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: color.withValues(alpha: isDark ? 0.34 : 0.24),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 17, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  hint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w500,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: (_sending || _sent) ? null : () => _sendCareNudge(msg),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: _sent
+                      ? Colors.grey.withValues(alpha: 0.18)
+                      : color.withValues(alpha: 0.18),
+                  foregroundColor: _sent ? Colors.grey : color,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                child: Text(
+                  _sent ? "已提醒" : (_sending ? "发送中" : "轻敲提醒"),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

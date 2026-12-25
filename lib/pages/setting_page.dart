@@ -5,6 +5,7 @@ import '../core/constants.dart';
 import '../core/gitee_updater.dart';
 import '../services/auth_space_service.dart';
 import '../services/notification_service.dart';
+import '../services/weather_service.dart';
 import '../widgets/fluent_motion.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
@@ -89,117 +90,7 @@ class _SettingPageState extends State<SettingPage> {
 
   void _showPrivacyPolicySheet() {
     HapticFeedback.selectionClick();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.78,
-        minChildSize: 0.5,
-        maxChildSize: 0.92,
-        expand: false,
-        builder: (ctx, scrollCtrl) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: textColor.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                "Aegis 用户协议与隐私政策",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                "更新日期：2026年12月 · 生效日期：2026年12月",
-                style: TextStyle(
-                  fontSize: 12,
-                  color: textColor.withValues(alpha: 0.55),
-                ),
-              ),
-              const Divider(height: 22),
-              Expanded(
-                child: ListView(
-                  controller: scrollCtrl,
-                  children: [
-                    _policySection(
-                      "一、我们收集的信息与用途",
-                      "1. 账号信息：您注册或登录时提供的电子邮箱与自定义昵称，仅用于账号身份验证与双人空间绑定。\n"
-                          "2. 业务数据：您主动创建的待办事项、日程安排、纪念日及番茄钟专注记录，通过加密通道同步至云端数据库，以实现多端与搭档实时同步。",
-                      textColor,
-                    ),
-                    _policySection(
-                      "二、设备权限调用说明",
-                      "1. 麦克风权限（RECORD_AUDIO）：仅在您主动点击或按住语音悬浮球录入待办/日程时调用，录音文件在完成语音转文字后立即从本地删除，不会留存原始音频。\n"
-                          "2. 通知与闹钟权限：用于发送待办截止提醒、日程闹钟及搭档轻敲通知，您可随时在系统设置或本应用内关闭。\n"
-                          "3. 剪贴板读取：仅在您打开配对页面时本地检测是否包含 8 位空间邀请码，不会上传剪贴板内容。",
-                      textColor,
-                    ),
-                    _policySection(
-                      "三、数据存储、安全与第三方服务",
-                      "您的数据采用 HTTPS/TLS 加密传输并受行级安全策略（RLS）保护，仅您本人及您主动绑定的同空间搭档可访问共享事项。语音识别功能仅将单次语音片段发送至推理接口进行转写。",
-                      textColor,
-                    ),
-                    _policySection(
-                      "四、您的权利与账号注销",
-                      "您可通过「我的 → 点击顶部头像账号栏 → 永久注销账号」随时注销账号。注销完成后，我们将立即删除您名下的全部云端待办、日程、个人档案及登录凭证，且数据不可恢复。",
-                      textColor,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text("我已阅读并了解"),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _policySection(String title, String body, Color textColor) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            body,
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.55,
-              color: textColor.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ),
-    );
+    showAegisPrivacyPolicySheet(context);
   }
 
   Future<void> _handleCheckUpdate() async {
@@ -874,17 +765,112 @@ class _SettingPageState extends State<SettingPage> {
                     GlassCard(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 4),
-                      child: _dropdownRow<String>(
-                        title: "外观模式",
-                        value: s.themeMode,
-                        items: const [
-                          DropdownMenuItem(value: "auto", child: Text("跟随系统")),
-                          DropdownMenuItem(value: "light", child: Text("浅色")),
-                          DropdownMenuItem(value: "dark", child: Text("深色")),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _dropdownRow<String>(
+                            title: "外观模式",
+                            value: s.themeMode,
+                            items: const [
+                              DropdownMenuItem(value: "auto", child: Text("跟随系统")),
+                              DropdownMenuItem(value: "light", child: Text("浅色")),
+                              DropdownMenuItem(value: "dark", child: Text("深色")),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) s.setThemeMode(v);
+                            },
+                          ),
+                          _hairline(),
+                          _switchRow(
+                            title: "环境天气动效",
+                            subtitle: "根据当前位置粗略天气展示柔和氛围动画（动态缓存省额度）",
+                            value: s.weatherEffectEnabled,
+                            onChanged: (v) async {
+                              await s.setWeatherEffectEnabled(v);
+                              if (v) {
+                                await WeatherService.instance
+                                    .refreshIfNeeded();
+                              }
+                            },
+                          ),
+                          if (s.weatherEffectEnabled) ...[
+                            _hairline(),
+                            _dropdownRow<String>(
+                              title: "动效强度",
+                              value: s.weatherIntensity,
+                              items: const [
+                                DropdownMenuItem(
+                                    value: "soft", child: Text("轻柔")),
+                                DropdownMenuItem(
+                                    value: "normal", child: Text("标准")),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) s.setWeatherIntensity(v);
+                              },
+                            ),
+                            _hairline(),
+                            ListenableBuilder(
+                              listenable: WeatherService.instance,
+                              builder: (context, _) {
+                                final ws = WeatherService.instance;
+                                final snap = ws.current;
+                                final info = snap == null
+                                    ? "暂无缓存（点击右侧刷新）"
+                                    : "${snap.cityName.isNotEmpty ? '${snap.cityName} · ' : ''}${snap.conditionText}${snap.temperatureC != null ? ' ${snap.temperatureC!.round()}°C' : ''}";
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          "当前天气：$info",
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: ws.isLoading
+                                            ? null
+                                            : () async {
+                                                final res = await ws
+                                                    .refreshIfNeeded(
+                                                        force: true);
+                                                if (!mounted) return;
+                                                showGoldenToast(
+                                                  context,
+                                                  res != null
+                                                      ? "天气已更新"
+                                                      : "获取天气失败",
+                                                  res != null
+                                                      ? "${res.conditionText}${res.temperatureC != null ? ' · ${res.temperatureC!.round()}°C' : ''}"
+                                                      : "请检查网络后重试",
+                                                );
+                                              },
+                                        icon: ws.isLoading
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.refresh_rounded,
+                                                size: 16,
+                                              ),
+                                        label: const Text("刷新"),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ],
-                        onChanged: (v) {
-                          if (v != null) s.setThemeMode(v);
-                        },
                       ),
                     ),
                   ],
@@ -1136,4 +1122,146 @@ class _AnimatedSettingItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 公共弹窗：展示 Aegis 最新《用户协议与隐私政策》（供设置页与首次启动同意弹窗复用）
+void showAegisPrivacyPolicySheet(BuildContext context) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (ctx) => DraggableScrollableSheet(
+      initialChildSize: 0.78,
+      minChildSize: 0.5,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (ctx, scrollCtrl) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: textColor.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              "Aegis 用户协议与隐私政策",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              "更新日期：2026年12月25日 · 生效日期：2026年12月25日",
+              style: TextStyle(
+                fontSize: 12,
+                color: textColor.withValues(alpha: 0.55),
+              ),
+            ),
+            const Divider(height: 22),
+            Expanded(
+              child: ListView(
+                controller: scrollCtrl,
+                children: [
+                  _aegisPolicySection(
+                    "一、我们收集的信息与用途",
+                    "1. 账号信息：您注册或登录时提供的电子邮箱与自定义昵称，仅用于账号身份验证、个人资料展示及双人空间绑定。\n"
+                        "2. 业务数据：您主动创建的待办事项、日程安排、纪念日、自定义贴士及番茄钟专注记录，通过加密通道同步至云端数据库，以实现多端与搭档实时同步。\n"
+                        "3. 粗略位置与天气信息（可选）：仅当您在「设置 → 外观与主题 → 环境天气动效」中主动开启该功能后，我们才会获取城市/片区级粗略经纬度（不申请 GPS 精确定位），并将经纬度按约 0.05°（约 5 公里）取整脱敏后用于查询天气与共享缓存。该信息不关联您的账号或身份，关闭开关后即停止获取。\n"
+                        "4. 本机偏好数据：外观主题、动效开关、收件箱记录（含互动提醒与节日祝福）及「搭档专属备注」仅保存在您的设备本地（SharedPreferences），其中专属备注不会上传至云端。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "二、设备权限调用说明",
+                    "1. 麦克风权限（RECORD_AUDIO）：仅在您主动使用语音录入功能时调用，录音在完成转文字后立即从本地删除，不会留存原始音频。\n"
+                        "2. 通知与闹钟权限（POST_NOTIFICATIONS / SCHEDULE_EXACT_ALARM）：用于发送待办截止提醒、日程闹钟、搭档轻敲通知及本地收件箱提示，您可随时在系统设置或应用内关闭。\n"
+                        "3. 前台服务与忽略电池优化（可选）：仅用于维持实时同步与定时提醒的稳定性，降低系统杀后台导致的通知延迟。\n"
+                        "4. 剪贴板读取：仅在您打开空间配对页面时本地检测是否包含 8 位空间邀请码，不会上传剪贴板内容。\n"
+                        "5. 相机权限（CAMERA，按需）：仅在您主动触发相关功能时调用，不会在后台静默开启。\n"
+                        "6. 应用内安装权限（REQUEST_INSTALL_PACKAGES，按需）：仅在您主动确认下载并安装新版本安装包时调用。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "三、数据存储、安全与第三方服务",
+                    "1. 云端同步与安全：您的账号与协作数据存储于 Supabase，全程采用 HTTPS/TLS 加密传输并受行级安全策略（RLS）保护，仅您本人及您主动绑定的同空间搭档可访问共享事项。\n"
+                        "2. 第三方天气与定位服务（仅开启环境天气动效时调用）：\n"
+                        "   · ipwho.is：根据网络请求获取城市级粗略经纬度（本地缓存约 12 小时）；\n"
+                        "   · Open-Meteo：在共享天气缓存未命中时，根据脱敏后的粗略经纬度获取当前实时天气与温度，并写入脱敏网格缓存表（weather_cache），不携带任何用户账号标识。\n"
+                        "3. 桌面小组件与系统提示：桌面小组件仅在本地读取并展示您的待办摘要；在特定节日（如圣诞期间），应用可能在本地收件箱内投递一次性节日祝福通知（每年仅一次）。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "四、用户行为规范",
+                    "1. 您应对自己账号下创建的待办、日程、昵称及互动内容负责，不得利用双人空间或互动功能发布违法违规、骚扰或侵犯他人合法权益的内容。\n"
+                        "2. 请妥善保管您的账号密码及 8 位空间邀请码，避免泄露给不信任的第三方。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "五、免责声明",
+                    "1. 应用内的环境天气动效及温度信息源自第三方气象数据模型并存在缓存延迟，仅供界面氛围展示与参考，不构成气象预警、灾害防范或出行决策依据。\n"
+                        "2. 因网络波动、系统省电策略、第三方服务故障或不可抗力导致的同步延迟、提醒未送达或服务中断，我们将尽力修复，但不承担由此产生的间接损失责任。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "六、您的权利与账号注销",
+                    "1. 您可在应用内随时修改个人昵称、退出双人空间（个人数据保留），或关闭环境天气动效、通知提醒等个性化功能。\n"
+                        "2. 您可通过「我的 → 点击顶部头像账号栏 → 永久注销账号」随时注销账号。注销完成后，我们将立即删除您名下的全部云端待办、日程、个人档案及登录凭证，且数据不可恢复。",
+                    textColor,
+                  ),
+                  _aegisPolicySection(
+                    "七、协议更新与生效",
+                    "我们可能随功能迭代适时更新本协议与隐私政策，并在本页面标注最新更新日期。更新后继续使用 Aegis，即视为您已阅读并同意更新后的内容。",
+                    textColor,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text("我已阅读并了解"),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _aegisPolicySection(String title, String body, Color textColor) {
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          body,
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.55,
+            color: textColor.withValues(alpha: 0.8),
+          ),
+        ),
+      ],
+    ),
+  );
 }

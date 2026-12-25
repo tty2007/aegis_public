@@ -32,14 +32,30 @@ class AppSettings extends ChangeNotifier {
   static const String _kShowPartnerStatusPillKey =
       "aegis_show_partner_status_pill";
   static const String _kNudgeHapticKey = "aegis_nudge_haptic_enabled";
+  static const String _kWeatherEffectEnabledKey =
+      "aegis_weather_effect_enabled";
+  static const String _kWeatherPreviewModeKey = "aegis_weather_preview_mode";
+  static const String _kWeatherIntensityKey = "aegis_weather_intensity";
+  static const String _kPrivacyAcceptedKey =
+      "aegis_privacy_policy_accepted_v1";
 
   bool _showNudgeFab = true;
   bool _showPartnerStatusPill = true;
   bool _nudgeHapticEnabled = true;
+  bool _privacyPolicyAccepted = false;
+
+  // 环境天气动效设置
+  bool _weatherEffectEnabled = false;
+  String _weatherPreviewMode = "auto"; // auto | clear | night | cloudy | fog | rain | thunder | snow | wind
+  String _weatherIntensity = "soft"; // soft | normal
 
   bool get showNudgeFab => _showNudgeFab;
   bool get showPartnerStatusPill => _showPartnerStatusPill;
   bool get nudgeHapticEnabled => _nudgeHapticEnabled;
+  bool get privacyPolicyAccepted => _privacyPolicyAccepted;
+  bool get weatherEffectEnabled => _weatherEffectEnabled;
+  String get weatherPreviewMode => _weatherPreviewMode;
+  String get weatherIntensity => _weatherIntensity;
 
   UserStatus? _myStatus;
   UserStatus? _partnerStatus;
@@ -180,6 +196,19 @@ class AppSettings extends ChangeNotifier {
     _showPartnerStatusPill =
         _prefs.getBool(_kShowPartnerStatusPillKey) ?? true;
     _nudgeHapticEnabled = _prefs.getBool(_kNudgeHapticKey) ?? true;
+    _privacyPolicyAccepted = _prefs.getBool(_kPrivacyAcceptedKey) ?? false;
+    _weatherEffectEnabled = _prefs.getBool(_kWeatherEffectEnabledKey) ?? false;
+    final rawPreviewMode = _prefs.getString(_kWeatherPreviewModeKey) ?? "auto";
+    if (rawPreviewMode == "rain") {
+      _weatherPreviewMode = "moderate_rain";
+      unawaited(_prefs.setString(_kWeatherPreviewModeKey, _weatherPreviewMode));
+    } else if (rawPreviewMode == "snow") {
+      _weatherPreviewMode = "moderate_snow";
+      unawaited(_prefs.setString(_kWeatherPreviewModeKey, _weatherPreviewMode));
+    } else {
+      _weatherPreviewMode = rawPreviewMode;
+    }
+    _weatherIntensity = _prefs.getString(_kWeatherIntensityKey) ?? "soft";
 
     userRole = _prefs.getString("user_role") ?? "tong";
     isRoleLocked = _prefs.getBool("is_role_locked") ?? false;
@@ -257,6 +286,31 @@ class AppSettings extends ChangeNotifier {
   Future<void> setNudgeHapticEnabled(bool v) async {
     _nudgeHapticEnabled = v;
     await _prefs.setBool(_kNudgeHapticKey, v);
+    notifyListeners();
+  }
+
+  Future<void> setPrivacyPolicyAccepted(bool v) async {
+    _privacyPolicyAccepted = v;
+    await _prefs.setBool(_kPrivacyAcceptedKey, v);
+    notifyListeners();
+  }
+
+  // 环境天气动效设置写入
+  Future<void> setWeatherEffectEnabled(bool v) async {
+    _weatherEffectEnabled = v;
+    await _prefs.setBool(_kWeatherEffectEnabledKey, v);
+    notifyListeners();
+  }
+
+  Future<void> setWeatherPreviewMode(String mode) async {
+    _weatherPreviewMode = mode;
+    await _prefs.setString(_kWeatherPreviewModeKey, mode);
+    notifyListeners();
+  }
+
+  Future<void> setWeatherIntensity(String intensity) async {
+    _weatherIntensity = intensity;
+    await _prefs.setString(_kWeatherIntensityKey, intensity);
     notifyListeners();
   }
 

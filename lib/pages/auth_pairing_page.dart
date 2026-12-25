@@ -7,6 +7,7 @@ import '../widgets/christmas_decor.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
+import '../widgets/pairing_celebration_overlay.dart';
 
 class AuthPairingPage extends StatefulWidget {
   final VoidCallback onEnterApp;
@@ -57,6 +58,13 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     duration: const Duration(milliseconds: 380),
   );
 
+  // 登录成功动画：0.0 = 默认蓝笑脸，1.0 = 翠绿笑脸 + 气泡缓缓收起
+  late final AnimationController _successCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+  bool _loginSucceeded = false;
+
   Timer? _moodResetTimer;
 
   // 页面入场动画
@@ -79,6 +87,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     _auroraCtrl.dispose();
     _shakeCtrl.dispose();
     _moodCtrl.dispose();
+    _successCtrl.dispose();
     _enterCtrl.dispose();
     _emailFocus.dispose();
     _passFocus.dispose();
@@ -337,7 +346,14 @@ class _AuthPairingPageState extends State<AuthPairingPage>
         if (mounted) showGoldenToast(context, "欢迎回来", "已同步云端空间");
       }
       if (mounted) {
-        widget.onEnterApp();
+        HapticFeedback.mediumImpact();
+        setState(() => _loginSucceeded = true);
+        _moodCtrl.animateTo(0.0, duration: const Duration(milliseconds: 220));
+        await _successCtrl.forward(from: 0.0);
+        await Future.delayed(const Duration(milliseconds: 180));
+        if (mounted) {
+          widget.onEnterApp();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -360,6 +376,11 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     setState(() => _loading = true);
     try {
       await _auth.joinSpaceByCode(code);
+      if (!mounted) return;
+      await PairingCelebrationOverlay.show(
+        context,
+        partnerName: _auth.partnerNickname,
+      );
       if (!mounted) return;
       showGoldenToast(
         context,
@@ -758,15 +779,28 @@ class _AuthPairingPageState extends State<AuthPairingPage>
               offset: const Offset(2, -10),
               child: _MoodLogoBadge(
                 moodAnimation: _moodCtrl,
+                successAnimation: _successCtrl,
                 isDark: isDark,
               ),
             ),
-            const SizedBox(width: 10),
-            _LogoTypewriterBubble(
-              isDark: isDark,
-              accent: accent,
-              moodAnimation: _moodCtrl,
-              errorText: _errorBubbleText,
+            AnimatedSize(
+              duration: const Duration(milliseconds: 380),
+              curve: Curves.easeInOutCubic,
+              alignment: Alignment.centerLeft,
+              child: _loginSucceeded
+                  ? const SizedBox.shrink()
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(width: 10),
+                        _LogoTypewriterBubble(
+                          isDark: isDark,
+                          accent: accent,
+                          moodAnimation: _moodCtrl,
+                          errorText: _errorBubbleText,
+                        ),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -1193,29 +1227,40 @@ class _AuthPairingPageState extends State<AuthPairingPage>
 /// 丝滑变形的笑脸 -> 哭脸 Logo（仅改变嘴角，保持双眼不变）
 class _MoodLogoBadge extends StatelessWidget {
   final Animation<double> moodAnimation;
+  final Animation<double>? successAnimation;
   final bool isDark;
 
   const _MoodLogoBadge({
     required this.moodAnimation,
+    this.successAnimation,
     required this.isDark,
   });
 
   @override
   Widget build(BuildContext context) {
+    final listenable = successAnimation == null
+        ? moodAnimation
+        : Listenable.merge([moodAnimation, successAnimation!]);
     return AnimatedBuilder(
-      animation: moodAnimation,
+      animation: listenable,
       builder: (context, _) {
         final t = moodAnimation.value;
+        final s = successAnimation?.value ?? 0.0;
         final happyColor =
-        isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D358A);
+            isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D358A);
         const sadColor = Color(0xFFF43F5E);
-        final color = Color.lerp(happyColor, sadColor, t) ?? happyColor;
+        const successColor = Color(0xFF10B981);
+        final baseColor = Color.lerp(happyColor, sadColor, t) ?? happyColor;
+        final color = Color.lerp(baseColor, successColor, s) ?? baseColor;
 
-        return SizedBox(
-          width: 96,
-          height: 96,
-          child: CustomPaint(
-            painter: _MoodFacePainter(mood: t, color: color),
+        return Transform.scale(
+          scale: 1.0 + 0.08 * math.sin(s * math.pi),
+          child: SizedBox(
+            width: 96,
+            height: 96,
+            child: CustomPaint(
+              painter: _MoodFacePainter(mood: t, color: color),
+            ),
           ),
         );
       },

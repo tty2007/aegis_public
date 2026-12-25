@@ -1,0 +1,545 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/constants.dart';
+
+/// 统一天气动效类型（与底层气象数据源解耦）
+enum WeatherKind {
+  none,
+  clearDay,
+  clearNight,
+  cloudy,
+  overcast,
+  fog,
+  lightRain,
+  moderateRain,
+  heavyRain,
+  thunder,
+  lightSnow,
+  moderateSnow,
+  heavySnow,
+  wind,
+}
+
+extension WeatherKindX on WeatherKind {
+  bool get isSnow =>
+      this == WeatherKind.lightSnow ||
+      this == WeatherKind.moderateSnow ||
+      this == WeatherKind.heavySnow;
+
+  bool get isRain =>
+      this == WeatherKind.lightRain ||
+      this == WeatherKind.moderateRain ||
+      this == WeatherKind.heavyRain;
+
+  String get label {
+    switch (this) {
+      case WeatherKind.none:
+        return "无";
+      case WeatherKind.clearDay:
+        return "晴朗";
+      case WeatherKind.clearNight:
+        return "星空夜";
+      case WeatherKind.cloudy:
+        return "多云";
+      case WeatherKind.overcast:
+        return "阴天";
+      case WeatherKind.fog:
+        return "雾 / 霾";
+      case WeatherKind.lightRain:
+        return "小雨";
+      case WeatherKind.moderateRain:
+        return "中雨";
+      case WeatherKind.heavyRain:
+        return "大雨";
+      case WeatherKind.thunder:
+        return "雷阵雨";
+      case WeatherKind.lightSnow:
+        return "小雪";
+      case WeatherKind.moderateSnow:
+        return "中雪";
+      case WeatherKind.heavySnow:
+        return "大雪";
+      case WeatherKind.wind:
+        return "大风";
+    }
+  }
+
+  /// 动态缓存有效期（兼顾省额度与及时性）
+  int get cacheTtlMinutes {
+    switch (this) {
+      case WeatherKind.lightRain:
+      case WeatherKind.moderateRain:
+      case WeatherKind.heavyRain:
+      case WeatherKind.thunder:
+      case WeatherKind.lightSnow:
+      case WeatherKind.moderateSnow:
+      case WeatherKind.heavySnow:
+        return 15;
+      case WeatherKind.cloudy:
+      case WeatherKind.overcast:
+      case WeatherKind.fog:
+      case WeatherKind.wind:
+        return 30;
+      case WeatherKind.clearDay:
+      case WeatherKind.clearNight:
+      case WeatherKind.none:
+        return 60;
+    }
+  }
+
+  /// 兼容旧缓存中的 "rain" / "snow" 枚举名
+  static WeatherKind fromNameCompat(String name) {
+    if (name == "rain") return WeatherKind.moderateRain;
+    if (name == "snow") return WeatherKind.moderateSnow;
+    return WeatherKind.values.firstWhere(
+      (e) => e.name == name,
+      orElse: () => WeatherKind.none,
+    );
+  }
+
+  static WeatherKind fromPreviewMode(String mode) {
+    switch (mode) {
+      case "clear":
+        return WeatherKind.clearDay;
+      case "night":
+        return WeatherKind.clearNight;
+      case "cloudy":
+        return WeatherKind.cloudy;
+      case "overcast":
+        return WeatherKind.overcast;
+      case "fog":
+        return WeatherKind.fog;
+      case "light_rain":
+        return WeatherKind.lightRain;
+      case "moderate_rain":
+      case "rain":
+        return WeatherKind.moderateRain;
+      case "heavy_rain":
+        return WeatherKind.heavyRain;
+      case "thunder":
+        return WeatherKind.thunder;
+      case "light_snow":
+        return WeatherKind.lightSnow;
+      case "moderate_snow":
+      case "snow":
+        return WeatherKind.moderateSnow;
+      case "heavy_snow":
+        return WeatherKind.heavySnow;
+      case "wind":
+        return WeatherKind.wind;
+      default:
+        return WeatherKind.none;
+    }
+  }
+}
+
+class WeatherSnapshot {
+  final WeatherKind kind;
+  final double? temperatureC;
+  final double? windSpeedKmh;
+  final bool isDay;
+  final String conditionText;
+  final String cityName;
+  final String gridKey;
+  final String source; // "supabase_cache" | "qweather" | "open_meteo"
+  final DateTime fetchedAt;
+
+  const WeatherSnapshot({
+    required this.kind,
+    this.temperatureC,
+    this.windSpeedKmh,
+    required this.isDay,
+    required this.conditionText,
+    this.cityName = "",
+    required this.gridKey,
+    required this.source,
+    required this.fetchedAt,
+  });
+
+  bool isFresh({DateTime? now}) {
+    final current = now ?? DateTime.now();
+    return current.difference(fetchedAt).inMinutes < kind.cacheTtlMinutes;
+  }
+
+  Map<String, dynamic> toJson() => {
+        "kind": kind.name,
+        "temp": temperatureC,
+        "wind": windSpeedKmh,
+        "is_day": isDay,
+        "text": conditionText,
+        "city": cityName,
+        "grid_key": gridKey,
+        "source": source,
+        "fetched_at": fetchedAt.toIso8601String(),
+      };
+
+  factory WeatherSnapshot.fromJson(Map<String, dynamic> json) {
+    final kindName = (json["kind"] ?? "none").toString();
+    final kind = WeatherKindX.fromNameCompat(kindName);
+    return WeatherSnapshot(
+      kind: kind,
+      temperatureC: (json["temp"] as num?)?.toDouble(),
+      windSpeedKmh: (json["wind"] as num?)?.toDouble(),
+      isDay: json["is_day"] != false,
+      conditionText: (json["text"] ?? kind.label).toString(),
+      cityName: (json["city"] ?? "").toString(),
+      gridKey: (json["grid_key"] ?? "").toString(),
+      source: (json["source"] ?? "cache").toString(),
+      fetchedAt: DateTime.tryParse((json["fetched_at"] ?? "").toString()) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+}
+
+/// 轻量天气服务：
+/// 1. 粗略网格（0.05° ≈ 5km）保护隐私并提升缓存命中率
+/// 2. 动态 TTL 本地缓存（稳定天气 60m / 阴雾 30m / 雨雪雷 15m）
+/// 3. 优先读取 Supabase 共享缓存（weather_cache），未命中再请求 Open-Meteo（免 Key）
+class WeatherService extends ChangeNotifier {
+  static final WeatherService instance = WeatherService._();
+  WeatherService._();
+
+  static const String _kWeatherCacheKey = "aegis_weather_cache_v1";
+  static const String _kGeoCacheKey = "aegis_weather_geo_v1";
+  static const int _geoCacheTtlHours = 12;
+
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 8),
+    ),
+  );
+
+  WeatherSnapshot? _current;
+  bool _loading = false;
+  Future<WeatherSnapshot?>? _inFlight;
+
+  WeatherSnapshot? get current => _current;
+  bool get isLoading => _loading;
+
+  /// 初始化时加载本地缓存（零网络请求）
+  Future<void> init() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kWeatherCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          _current = WeatherSnapshot.fromJson(decoded);
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// 将经纬度按 0.05°（约 5km）取整，用于共享缓存键与隐私保护
+  static String toGridKey(double lat, double lon) {
+    final gLat = (lat * 20).round() / 20.0;
+    final gLon = (lon * 20).round() / 20.0;
+    return "${gLat.toStringAsFixed(2)},${gLon.toStringAsFixed(2)}";
+  }
+
+  /// 根据需要刷新天气（自动去重 + 动态 TTL 节流）
+  Future<WeatherSnapshot?> refreshIfNeeded({bool force = false}) async {
+    if (!force && _current != null && _current!.isFresh()) {
+      return _current;
+    }
+    if (_inFlight != null) return _inFlight!;
+
+    final task = _doRefresh(force: force);
+    _inFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_inFlight, task)) {
+        _inFlight = null;
+      }
+    }
+  }
+
+  Future<WeatherSnapshot?> _doRefresh({required bool force}) async {
+    _loading = true;
+    notifyListeners();
+    try {
+      final geo = await _resolveCoarseLocation(force: force);
+      if (geo == null) return _current;
+
+      final lat = geo.lat;
+      final lon = geo.lon;
+      final city = geo.city;
+      final gridKey = toGridKey(lat, lon);
+
+      // 1. 尝试读取 Supabase 共享缓存（表未创建时静默跳过）
+      if (!force) {
+        final shared = await _tryFetchSupabaseCache(gridKey);
+        if (shared != null && shared.isFresh()) {
+          await _saveSnapshot(shared);
+          return shared;
+        }
+      }
+
+      // 2. 拉取 Open-Meteo 实时天气（免 Key，全球可用）
+      final live = await _fetchOpenMeteo(
+        lat: lat,
+        lon: lon,
+        cityName: city,
+        gridKey: gridKey,
+      );
+      if (live != null) {
+        await _saveSnapshot(live);
+        unawaited(_tryUpsertSupabaseCache(live));
+        return live;
+      }
+
+      return _current;
+    } catch (_) {
+      return _current;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<_GeoPoint?> _resolveCoarseLocation({bool force = false}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!force) {
+      final raw = prefs.getString(_kGeoCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          final ts = DateTime.tryParse((map["ts"] ?? "").toString());
+          if (ts != null &&
+              DateTime.now().difference(ts).inHours < _geoCacheTtlHours) {
+            final lat = (map["lat"] as num?)?.toDouble();
+            final lon = (map["lon"] as num?)?.toDouble();
+            if (lat != null && lon != null) {
+              return _GeoPoint(
+                lat: lat,
+                lon: lon,
+                city: (map["city"] ?? "").toString(),
+              );
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 粗略 IP 定位（无需额外定位权限，作为零依赖默认方案）
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://ipwho.is/",
+      );
+      final data = resp.data;
+      if (data != null && data["success"] == true) {
+        final lat = (data["latitude"] as num?)?.toDouble();
+        final lon = (data["longitude"] as num?)?.toDouble();
+        final city = (data["city"] ?? data["region"] ?? "").toString();
+        if (lat != null && lon != null) {
+          final point = _GeoPoint(lat: lat, lon: lon, city: city);
+          await prefs.setString(
+            _kGeoCacheKey,
+            jsonEncode({
+              "lat": lat,
+              "lon": lon,
+              "city": city,
+              "ts": DateTime.now().toIso8601String(),
+            }),
+          );
+          return point;
+        }
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  Future<WeatherSnapshot?> _tryFetchSupabaseCache(String gridKey) async {
+    final url = AppConstants.supabaseUrl;
+    final key = AppConstants.supabaseAnonKey;
+    if (url.isEmpty || key.isEmpty) return null;
+
+    try {
+      final resp = await _dio.get<List<dynamic>>(
+        "$url/rest/v1/weather_cache",
+        queryParameters: {
+          "grid_key": "eq.$gridKey",
+          "select": "*",
+          "limit": 1,
+        },
+        options: Options(
+          headers: {
+            "apikey": key,
+            "Authorization": "Bearer $key",
+          },
+          validateStatus: (code) => code != null && code < 500,
+        ),
+      );
+      if (resp.statusCode != 200 || resp.data == null || resp.data!.isEmpty) {
+        return null;
+      }
+      final row = Map<String, dynamic>.from(resp.data!.first as Map);
+      final kindName = (row["kind"] ?? "none").toString();
+      final kind = WeatherKindX.fromNameCompat(kindName);
+      final updatedAt = DateTime.tryParse((row["updated_at"] ?? "").toString()) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return WeatherSnapshot(
+        kind: kind,
+        temperatureC: (row["temp_c"] as num?)?.toDouble(),
+        windSpeedKmh: (row["wind_kmh"] as num?)?.toDouble(),
+        isDay: row["is_day"] != false,
+        conditionText: (row["condition_text"] ?? kind.label).toString(),
+        cityName: (row["city_name"] ?? "").toString(),
+        gridKey: gridKey,
+        source: "supabase_cache",
+        fetchedAt: updatedAt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _tryUpsertSupabaseCache(WeatherSnapshot snap) async {
+    final url = AppConstants.supabaseUrl;
+    final key = AppConstants.supabaseAnonKey;
+    if (url.isEmpty || key.isEmpty) return;
+
+    try {
+      await _dio.post<void>(
+        "$url/rest/v1/weather_cache",
+        data: {
+          "grid_key": snap.gridKey,
+          "kind": snap.kind.name,
+          "temp_c": snap.temperatureC,
+          "wind_kmh": snap.windSpeedKmh,
+          "is_day": snap.isDay,
+          "condition_text": snap.conditionText,
+          "city_name": snap.cityName,
+          "source": snap.source,
+          "updated_at": snap.fetchedAt.toUtc().toIso8601String(),
+        },
+        options: Options(
+          headers: {
+            "apikey": key,
+            "Authorization": "Bearer $key",
+            "Prefer": "resolution=merge-duplicates",
+          },
+          validateStatus: (code) => code != null && code < 500,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<WeatherSnapshot?> _fetchOpenMeteo({
+    required double lat,
+    required double lon,
+    required String cityName,
+    required String gridKey,
+  }) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      "https://api.open-meteo.com/v1/forecast",
+      queryParameters: {
+        "latitude": lat.toStringAsFixed(3),
+        "longitude": lon.toStringAsFixed(3),
+        "current": "temperature_2m,is_day,weather_code,wind_speed_10m",
+        "timezone": "auto",
+      },
+    );
+    final current = resp.data?["current"];
+    if (current is! Map) return null;
+
+    final code = (current["weather_code"] as num?)?.toInt() ?? 0;
+    final isDay = (current["is_day"] as num?)?.toInt() != 0;
+    final temp = (current["temperature_2m"] as num?)?.toDouble();
+    final wind = (current["wind_speed_10m"] as num?)?.toDouble() ?? 0.0;
+
+    final kind = _mapWmoCode(code: code, isDay: isDay, windSpeedKmh: wind);
+    return WeatherSnapshot(
+      kind: kind,
+      temperatureC: temp,
+      windSpeedKmh: wind,
+      isDay: isDay,
+      conditionText: _wmoDescription(code, isDay: isDay),
+      cityName: cityName,
+      gridKey: gridKey,
+      source: "open_meteo",
+      fetchedAt: DateTime.now(),
+    );
+  }
+
+  WeatherKind _mapWmoCode({
+    required int code,
+    required bool isDay,
+    required double windSpeedKmh,
+  }) {
+    if (code >= 95) return WeatherKind.thunder;
+
+    // 降雪：小 / 中 / 大
+    if (code == 71 || code == 85) return WeatherKind.lightSnow;
+    if (code == 73 || code == 77) return WeatherKind.moderateSnow;
+    if (code == 75 || code == 86) return WeatherKind.heavySnow;
+
+    // 降雨：小 / 中 / 大
+    if (code == 51 || code == 53 || code == 56 || code == 61 || code == 66 || code == 80) {
+      return WeatherKind.lightRain;
+    }
+    if (code == 55 || code == 57 || code == 63 || code == 81) {
+      return WeatherKind.moderateRain;
+    }
+    if (code == 65 || code == 67 || code == 82) {
+      return WeatherKind.heavyRain;
+    }
+
+    if (code == 45 || code == 48) return WeatherKind.fog;
+    if (windSpeedKmh >= 32) return WeatherKind.wind;
+    if (code == 2) return WeatherKind.cloudy;
+    if (code == 3) return WeatherKind.overcast;
+    return isDay ? WeatherKind.clearDay : WeatherKind.clearNight;
+  }
+
+  String _wmoDescription(int code, {required bool isDay}) {
+    if (code == 0) return isDay ? "晴朗" : "晴夜";
+    if (code == 1) return isDay ? "大部晴朗" : "少云夜";
+    if (code == 2) return "局部多云";
+    if (code == 3) return "阴天";
+    if (code == 45 || code == 48) return "雾";
+    if (code == 51 || code == 53 || code == 56) return "毛毛雨";
+    if (code == 55 || code == 57) return "细密中雨";
+    if (code == 61 || code == 66) return "小雨";
+    if (code == 63) return "中雨";
+    if (code == 65 || code == 67) return "大雨";
+    if (code == 71) return "小雪";
+    if (code == 73 || code == 77) return "中雪";
+    if (code == 75) return "大雪";
+    if (code == 80) return "小阵雨";
+    if (code == 81) return "中阵雨";
+    if (code == 82) return "强阵雨";
+    if (code == 85) return "小阵雪";
+    if (code == 86) return "大阵雪";
+    if (code >= 95) return "雷阵雨";
+    return isDay ? "晴朗" : "晴夜";
+  }
+
+  Future<void> _saveSnapshot(WeatherSnapshot snap) async {
+    _current = snap;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kWeatherCacheKey, jsonEncode(snap.toJson()));
+    } catch (_) {}
+  }
+}
+
+class _GeoPoint {
+  final double lat;
+  final double lon;
+  final String city;
+
+  const _GeoPoint({
+    required this.lat,
+    required this.lon,
+    required this.city,
+  });
+}

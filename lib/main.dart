@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/app_settings.dart';
@@ -26,17 +28,21 @@ import 'pages/todo_page.dart';
 import 'pages/schedule_page.dart';
 import 'pages/pomodoro_page.dart';
 import 'pages/profile_page.dart';
+import 'pages/setting_page.dart';
 import 'core/space_relation_theme.dart';
 import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
 import 'services/realtime_sync_service.dart';
+import 'services/weather_service.dart';
 import 'widgets/status_picker_sheet.dart';
+import 'widgets/weather_ambient_overlay.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = AppSettings();
   await settings.init();
+  await WeatherService.instance.init();
   await AuthSpaceService.instance.init();
   SessionKeeper.instance.init();
   await DesktopWidgetService.init();
@@ -55,20 +61,101 @@ class AegisMobileApp extends StatefulWidget {
   State<AegisMobileApp> createState() => _AegisMobileAppState();
 }
 
-class _AegisMobileAppState extends State<AegisMobileApp> {
+class _AegisMobileAppState extends State<AegisMobileApp>
+    with SingleTickerProviderStateMixin {
   final AuthSpaceService _auth = AuthSpaceService.instance;
   bool _enteredHome = false;
   bool _fromSettings = false;
   int _homeInitialIndex = 0;
 
+  // 登录成功 / 退出登录 对称羽化幕布动画控制器
+  late final AnimationController _curtainCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 920),
+  );
+  bool _curtainSwapped = false;
+  bool _curtainToHome = true; // true = 进入主页 | false = 退回登录页
+  bool _isSigningOutTransition = false;
+  bool _lastLoggedIn = false;
+
   @override
   void initState() {
     super.initState();
     _enteredHome = _auth.isLoggedIn;
+    _lastLoggedIn = _auth.isLoggedIn;
+    _curtainCtrl.addListener(() {
+      if (!_curtainSwapped && _curtainCtrl.value >= 0.50) {
+        _curtainSwapped = true;
+        if (mounted) {
+          setState(() {
+            if (_curtainToHome) {
+              _enteredHome = true;
+              _fromSettings = false;
+            } else {
+              _enteredHome = false;
+              _fromSettings = false;
+              _homeInitialIndex = 0;
+              _isSigningOutTransition = false;
+            }
+          });
+        }
+      }
+    });
     if (_auth.isLoggedIn) {
       unawaited(_initSessionAndProfile());
     }
   }
+
+  @override
+  void dispose() {
+    _curtainCtrl.dispose();
+    super.dispose();
+  }
+
+  void _triggerCurtainTransition({required bool toHome}) {
+    if (_curtainCtrl.isAnimating) return;
+    _curtainSwapped = false;
+    _curtainToHome = toHome;
+    unawaited(
+      _curtainCtrl.forward(from: 0.0).whenComplete(() {
+        if (!_curtainSwapped && mounted) {
+          _curtainSwapped = true;
+          setState(() {
+            if (toHome) {
+              _enteredHome = true;
+              _fromSettings = false;
+            } else {
+              _enteredHome = false;
+              _fromSettings = false;
+              _homeInitialIndex = 0;
+              _isSigningOutTransition = false;
+            }
+          });
+        }
+      }),
+    );
+    // 确保即便在 Hot Reload 未重跑 initState 时，合拢到中点也一定会切换页面
+    Future.delayed(const Duration(milliseconds: 460), () {
+      if (!_curtainSwapped && mounted) {
+        _curtainSwapped = true;
+        setState(() {
+          if (toHome) {
+            if (_auth.isLoggedIn) {
+              _enteredHome = true;
+              _fromSettings = false;
+            }
+          } else {
+            _enteredHome = false;
+            _fromSettings = false;
+            _homeInitialIndex = 0;
+            _isSigningOutTransition = false;
+          }
+        });
+      }
+    });
+  }
+
+  void _triggerCurtainEnterApp() => _triggerCurtainTransition(toHome: true);
 
   Future<void> _initSessionAndProfile() async {
     await SessionKeeper.instance.ensureValidSession();
@@ -98,12 +185,22 @@ class _AegisMobileAppState extends State<AegisMobileApp> {
           useMaterial3: true,
         );
 
-        if (!_auth.isLoggedIn) {
+        // 检测到从已登录主页退出登录时，触发反向羽化幕布平滑退回登录页
+        if (_lastLoggedIn && !_auth.isLoggedIn && _enteredHome) {
+          _isSigningOutTransition = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _triggerCurtainTransition(toHome: false);
+            }
+          });
+        } else if (!_auth.isLoggedIn && !_isSigningOutTransition) {
           _enteredHome = false;
           _fromSettings = false;
           _homeInitialIndex = 0;
         }
-        final showHome = _auth.isLoggedIn && _enteredHome;
+        _lastLoggedIn = _auth.isLoggedIn;
+        final showHome =
+            (_auth.isLoggedIn && _enteredHome) || _isSigningOutTransition;
 
         return MaterialApp(
           title: "Aegis",
@@ -121,29 +218,132 @@ class _AegisMobileAppState extends State<AegisMobileApp> {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          home: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 360),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            child: showHome
-                ? MainHomeScreen(
-              key: const ValueKey<String>("main_home"),
-              settings: widget.settings,
-              initialNavIndex: _homeInitialIndex,
-              onOpenSpacePairing: () => setState(() {
-                _fromSettings = true;
-                _homeInitialIndex = 3;
-                _enteredHome = false;
-              }),
-            )
-                : AuthPairingPage(
-              key: const ValueKey<String>("auth_pairing"),
-              isFromSettings: _fromSettings,
-              onEnterApp: () => setState(() {
-                _enteredHome = true;
-                _fromSettings = false;
-              }),
-            ),
+          home: Stack(
+            children: [
+              // 直接切换底层页面（避免 AnimatedSwitcher 残留登录页导致闪帧）
+              !widget.settings.privacyPolicyAccepted
+                  ? _PrivacyConsentGate(
+                      key: const ValueKey<String>("privacy_gate"),
+                      onAccept: () =>
+                          widget.settings.setPrivacyPolicyAccepted(true),
+                      onDecline: () => SystemNavigator.pop(),
+                    )
+                  : showHome
+                      ? MainHomeScreen(
+                          key: const ValueKey<String>("main_home"),
+                          settings: widget.settings,
+                          initialNavIndex: _homeInitialIndex,
+                          onOpenSpacePairing: () => setState(() {
+                            _fromSettings = true;
+                            _homeInitialIndex = 3;
+                            _enteredHome = false;
+                          }),
+                        )
+                      : AuthPairingPage(
+                          key: const ValueKey<String>("auth_pairing"),
+                          isFromSettings: _fromSettings,
+                          onEnterApp: _fromSettings
+                              ? () => setState(() {
+                                    _enteredHome = true;
+                                    _fromSettings = false;
+                                  })
+                              : _triggerCurtainEnterApp,
+                        ),
+              // 登录成功对称羽化幕布：
+              // 前半段（0 -> 0.50）从两边向中间渐隐合拢（登录页消失）
+              // 后半段（0.50 -> 1.0）从中间向两边渐显拉开（主页出现）
+              AnimatedBuilder(
+                animation: _curtainCtrl,
+                builder: (context, _) {
+                  final t = _curtainCtrl.value;
+                  if (t <= 0.0 || t >= 1.0) return const SizedBox.shrink();
+
+                  final isDarkCurtain = mode == ThemeMode.dark ||
+                      (mode == ThemeMode.system &&
+                          MediaQuery.platformBrightnessOf(context) ==
+                              Brightness.dark);
+                  final curtainColor = isDarkCurtain
+                      ? const Color(0xFF0B1220)
+                      : const Color(0xFFE0F2FE);
+
+                  final isClosing = t <= 0.50;
+                  final progress = isClosing
+                      ? Curves.easeInOutCubic.transform((t / 0.50).clamp(0.0, 1.0))
+                      : 1.0 -
+                          Curves.easeInOutCubic
+                              .transform(((t - 0.50) / 0.50).clamp(0.0, 1.0));
+
+                  // 0 -> 0.72 * totalW：闭幕时从边缘推向中心，开幕时从中心退回边缘
+                  return IgnorePointer(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final totalW = constraints.maxWidth;
+                        final reach = totalW * (0.72 * progress);
+                        final solidStop =
+                            (0.18 + 0.52 * progress).clamp(0.18, 0.70);
+
+                        return Stack(
+                          children: [
+                            // 中心合满瞬间（progress > 0.76），完全遮住底层切换避免闪帧
+                            if (progress > 0.76)
+                              Positioned.fill(
+                                child: ColoredBox(
+                                  color: curtainColor.withValues(
+                                    alpha: ((progress - 0.76) / 0.24)
+                                        .clamp(0.0, 1.0),
+                                  ),
+                                ),
+                              ),
+                            // 左侧羽化幕布
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: reach,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.centerLeft,
+                                    end: Alignment.centerRight,
+                                    colors: [
+                                      curtainColor,
+                                      curtainColor.withValues(alpha: 0.85),
+                                      curtainColor.withValues(alpha: 0.0),
+                                    ],
+                                    stops: [0.0, solidStop, 1.0],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // 右侧羽化幕布
+                            Positioned(
+                              right: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: reach,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.centerRight,
+                                    end: Alignment.centerLeft,
+                                    colors: [
+                                      curtainColor,
+                                      curtainColor.withValues(alpha: 0.85),
+                                      curtainColor.withValues(alpha: 0.0),
+                                    ],
+                                    stops: [0.0, solidStop, 1.0],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         );
       },
@@ -724,6 +924,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     unawaited(_resumeAndSync());
     unawaited(_loadVoiceFabOffset());
     _startSyncTimer();
+    _maybeRefreshWeather();
     Future.delayed(const Duration(seconds: 2), _silentCheckUpdate);
 
     // 监听来自桌面小组件的跳转动作（冷启动 + 热唤醒）
@@ -740,11 +941,18 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     await _pullCloudData(forceFull: true);
   }
 
+  void _maybeRefreshWeather() {
+    if (!widget.settings.weatherEffectEnabled) return;
+    if (widget.settings.isInDndPeriod) return;
+    unawaited(WeatherService.instance.refreshIfNeeded());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_resumeAndSync());
       _startSyncTimer();
+      _maybeRefreshWeather();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _syncTimer?.cancel();
@@ -1440,6 +1648,34 @@ class _MainHomeScreenState extends State<MainHomeScreen>
               ),
             ),
           ),
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.settings,
+                WeatherService.instance,
+              ]),
+              builder: (context, _) {
+                if (!widget.settings.weatherEffectEnabled) {
+                  return const SizedBox.shrink();
+                }
+                final kind = WeatherService.instance.current?.kind ??
+                    WeatherKind.none;
+                if (kind == WeatherKind.none) {
+                  return const SizedBox.shrink();
+                }
+                // 圣诞期间已渲染六角飘雪时，避免叠加两层雪花
+                if (ChristmasSeason.isActive && kind.isSnow) {
+                  return const SizedBox.shrink();
+                }
+                return WeatherAmbientOverlay(
+                  kind: kind,
+                  enabled: true,
+                  intensity: widget.settings.weatherIntensity,
+                  calmMode: _navIndex == 2,
+                );
+              },
+            ),
+          ),
           if (ChristmasSeason.isActive)
             const Positioned.fill(
               child: ChristmasSnowOverlay(flakeCount: 38),
@@ -1781,4 +2017,251 @@ class _DraggableEdgeFabState extends State<_DraggableEdgeFab> {
       },
     );
   }
+}
+
+/// 首次启动隐私协议与用户协议确认弹窗页（不可返回跳过，不同意直接退出应用）
+class _PrivacyConsentGate extends StatelessWidget {
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+
+  const _PrivacyConsentGate({
+    super.key,
+    required this.onAccept,
+    required this.onDecline,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFEFF6FF);
+    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: bgColor,
+        body: Stack(
+          children: [
+            if (ChristmasSeason.isActive)
+              const Positioned.fill(
+                child: ChristmasSnowOverlay(flakeCount: 28),
+              ),
+            SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 380),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 与登录页一致的顶部笑脸 Logo（圣诞期间自动戴帽，可点击晃动）
+                        ChristmasHatLogo(
+                          enabled: ChristmasSeason.isActive,
+                          hatSize: 38,
+                          offset: const Offset(2, -10),
+                          child: SizedBox(
+                            width: 96,
+                            height: 96,
+                            child: CustomPaint(
+                              painter: _SimpleSmileLogoPainter(
+                                color: isDark
+                                    ? const Color(0xFF60A5FA)
+                                    : const Color(0xFF1D358A),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+                          decoration: BoxDecoration(
+                            color: cardColor.withValues(
+                                alpha: isDark ? 0.96 : 0.98),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.12)
+                                  : Colors.black.withValues(alpha: 0.06),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black
+                                    .withValues(alpha: isDark ? 0.42 : 0.10),
+                                blurRadius: 28,
+                                offset: const Offset(0, 12),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                "服务协议与隐私保护",
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: textColor,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              RichText(
+                                text: TextSpan(
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.65,
+                                    color: textColor.withValues(alpha: 0.78),
+                                  ),
+                                  children: [
+                                    const TextSpan(
+                                      text: "欢迎使用 Aegis！在您开始使用前，请仔细阅读并理解",
+                                    ),
+                                    TextSpan(
+                                      text: "《Aegis 用户协议与隐私政策》",
+                                      style: TextStyle(
+                                        color: accent,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      recognizer: TapGestureRecognizer()
+                                        ..onTap = () {
+                                          HapticFeedback.selectionClick();
+                                          showAegisPrivacyPolicySheet(context);
+                                        },
+                                    ),
+                                    const TextSpan(
+                                      text:
+                                          "。\n\n为了向您提供云端同步、待办提醒、双人互动及可选的环境天气动效，我们仅会在对应功能触发时按最小必要原则申请权限或处理脱敏信息。您可随时在设置中关闭相关功能或注销账号。",
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        HapticFeedback.lightImpact();
+                                        onDecline();
+                                      },
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        "不同意并退出",
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          color:
+                                              textColor.withValues(alpha: 0.75),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        onAccept();
+                                      },
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: accent,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        "同意并继续",
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SimpleSmileLogoPainter extends CustomPainter {
+  final Color color;
+
+  const _SimpleSmileLogoPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final eyePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.32, h * 0.34),
+          width: w * 0.125,
+          height: h * 0.22,
+        ),
+        const Radius.circular(999),
+      ),
+      eyePaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.68, h * 0.34),
+          width: w * 0.125,
+          height: h * 0.22,
+        ),
+        const Radius.circular(999),
+      ),
+      eyePaint,
+    );
+
+    final mouthPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.095
+      ..strokeCap = StrokeCap.round;
+
+    final mouthPath = Path()
+      ..moveTo(w * 0.22, h * 0.62)
+      ..quadraticBezierTo(w * 0.5, h * 0.89, w * 0.78, h * 0.62);
+    canvas.drawPath(mouthPath, mouthPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SimpleSmileLogoPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
