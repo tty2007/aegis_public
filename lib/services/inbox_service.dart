@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/christmas_decor.dart';
 
 enum InboxType {
   rename,   // 搭档修改昵称
@@ -65,6 +66,7 @@ class InboxService extends ChangeNotifier {
   InboxService._();
 
   static const String _storageKey = "aegis_inbox_messages_v1";
+  static const String _christmasGreetingYearKey = "aegis_christmas_greeting_year";
   final List<InboxMessage> _messages = [];
 
   List<InboxMessage> get messages => List.unmodifiable(_messages);
@@ -75,14 +77,31 @@ class InboxService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_storageKey);
-      if (raw == null || raw.isEmpty) return;
-      final list = jsonDecode(raw) as List<dynamic>;
-      _messages
-        ..clear()
-        ..addAll(list
-            .map((e) => InboxMessage.fromJson(Map<String, dynamic>.from(e))));
-      notifyListeners();
+      if (raw != null && raw.isNotEmpty) {
+        final list = jsonDecode(raw) as List<dynamic>;
+        _messages
+          ..clear()
+          ..addAll(list
+              .map((e) => InboxMessage.fromJson(Map<String, dynamic>.from(e))));
+        notifyListeners();
+      }
+      await _maybeDeliverChristmasGreeting(prefs);
     } catch (_) {}
+  }
+
+  /// 圣诞期间（12月23日~26日）每年自动向收件箱投递一次节日祝福
+  Future<void> _maybeDeliverChristmasGreeting(SharedPreferences prefs) async {
+    if (!ChristmasSeason.isActive) return;
+    final year = DateTime.now().year;
+    if (prefs.getInt(_christmasGreetingYearKey) == year) return;
+
+    await prefs.setInt(_christmasGreetingYearKey, year);
+    await addMessage(
+      type: InboxType.system,
+      title: "圣诞快乐 · Aegis 节日祝福",
+      body:
+          "叮咚！一份暖暖的圣诞祝福已送达。\n愿你在这个冬天平安喜乐、诸事顺遂，也别忘了和重要的人一起度过温柔闪亮的今天，Merry Christmas!",
+    );
   }
 
   Future<void> addMessage({

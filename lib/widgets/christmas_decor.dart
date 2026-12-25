@@ -360,3 +360,212 @@ class _SantaHatPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SantaHatPainter oldDelegate) => false;
 }
+
+/// 3. 顶部暖光小彩灯串：轻垂弧线 + 暖黄/红/绿/琥珀小灯泡呼吸闪烁（不拦截触摸事件）
+class ChristmasStringLights extends StatefulWidget {
+  final double height;
+  final bool enabled;
+  final int bulbCount;
+
+  const ChristmasStringLights({
+    super.key,
+    this.height = 24,
+    this.enabled = true,
+    this.bulbCount = 11,
+  });
+
+  @override
+  State<ChristmasStringLights> createState() => _ChristmasStringLightsState();
+}
+
+class _ChristmasStringLightsState extends State<ChristmasStringLights>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 6),
+    );
+    if (widget.enabled) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ChristmasStringLights oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.enabled && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!widget.enabled && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return const SizedBox.shrink();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: SizedBox(
+          width: double.infinity,
+          height: widget.height,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) => CustomPaint(
+              painter: _StringLightsPainter(
+                progress: _controller.value,
+                isDark: isDark,
+                bulbCount: widget.bulbCount,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StringLightsPainter extends CustomPainter {
+  final double progress;
+  final bool isDark;
+  final int bulbCount;
+
+  static const List<Color> _lightPalette = [
+    Color(0xFFFFB703), // 暖金黄
+    Color(0xFFE53935), // 圣诞红
+    Color(0xFF43A047), // 松果绿
+    Color(0xFFFB8C00), // 暖琥珀
+  ];
+
+  static const List<Color> _darkPalette = [
+    Color(0xFFFFD166), // 暖黄光
+    Color(0xFFFF5C5C), // 柔红光
+    Color(0xFF66BB6A), // 翠绿光
+    Color(0xFFFFB74D), // 琥珀光
+  ];
+
+  _StringLightsPainter({
+    required this.progress,
+    required this.isDark,
+    required this.bulbCount,
+  });
+
+  double _wireY(double t, double h) {
+    // 2 段自然下垂的灯线弧度（左右两端略高，中间微垂）
+    final swag = (sin(t * pi * 2)).abs();
+    return 2.0 + swag * (h * 0.42);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0) return;
+
+    // 1. 绘制细电线
+    final wirePath = Path();
+    const int steps = 48;
+    for (int i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final x = t * w;
+      final y = _wireY(t, h);
+      if (i == 0) {
+        wirePath.moveTo(x, y);
+      } else {
+        wirePath.lineTo(x, y);
+      }
+    }
+
+    final wirePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.round
+      ..color = isDark
+          ? const Color(0xFF94A3B8).withValues(alpha: 0.45)
+          : const Color(0xFF334155).withValues(alpha: 0.34);
+    canvas.drawPath(wirePath, wirePaint);
+
+    // 2. 绘制错落呼吸的小灯泡
+    final palette = isDark ? _darkPalette : _lightPalette;
+    final count = bulbCount.clamp(3, 24);
+    final socketPaint = Paint()
+      ..color = isDark
+          ? const Color(0xFF334155)
+          : const Color(0xFF475569).withValues(alpha: 0.85);
+    final glowPaint = Paint()..style = PaintingStyle.fill;
+    final bulbPaint = Paint()..style = PaintingStyle.fill;
+    final highlightPaint = Paint()..style = PaintingStyle.fill;
+
+    for (int i = 0; i < count; i++) {
+      final t = (i + 0.5) / count;
+      final x = t * w;
+      final wy = _wireY(t, h);
+
+      // 每个灯泡错相呼吸闪烁（周期与 controller 对齐，无缝循环）
+      final phase = i * 1.37;
+      final speed = (i % 3 == 0) ? 2.0 : 1.0;
+      final twinkle = 0.5 + 0.5 * sin(progress * pi * 2 * speed + phase);
+      final glowStrength = 0.35 + 0.65 * twinkle;
+
+      final baseColor = palette[i % palette.length];
+      final bulbCenter = Offset(x, wy + 5.6);
+
+      // 柔光晕
+      final glowRadius = (isDark ? 12.5 : 9.0) * (0.85 + 0.25 * twinkle);
+      final glowAlpha = (isDark ? 0.52 : 0.30) * glowStrength;
+      glowPaint.shader = RadialGradient(
+        colors: [
+          baseColor.withValues(alpha: glowAlpha),
+          baseColor.withValues(alpha: glowAlpha * 0.25),
+          baseColor.withValues(alpha: 0.0),
+        ],
+        stops: const [0.0, 0.45, 1.0],
+      ).createShader(Rect.fromCircle(center: bulbCenter, radius: glowRadius));
+      canvas.drawCircle(bulbCenter, glowRadius, glowPaint);
+
+      // 灯座
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(x, wy + 1.4), width: 3.4, height: 2.8),
+          const Radius.circular(0.8),
+        ),
+        socketPaint,
+      );
+
+      // 灯泡玻璃体（水滴/圆润椭圆）
+      final bulbRect = Rect.fromCenter(
+        center: bulbCenter,
+        width: 5.8,
+        height: 7.4,
+      );
+      bulbPaint.color = Color.lerp(
+        baseColor.withValues(alpha: 0.72),
+        isDark ? Colors.white : const Color(0xFFFFF8E1),
+        0.22 * twinkle,
+      )!;
+      canvas.drawOval(bulbRect, bulbPaint);
+
+      // 玻璃高光点
+      highlightPaint.color = Colors.white.withValues(alpha: 0.45 + 0.35 * twinkle);
+      canvas.drawCircle(Offset(x - 1.1, wy + 4.4), 1.05, highlightPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StringLightsPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.bulbCount != bulbCount;
+  }
+}

@@ -238,7 +238,14 @@ class _InboxBottomSheet extends StatelessWidget {
                     final item = list[idx];
                     final effectiveType = _resolveEffectiveType(item);
                     final isSent = _resolveIsSent(item, effectiveType);
-                    final baseColor = _colorForType(effectiveType, isDark);
+                    final isChristmasGreeting =
+                        effectiveType == InboxType.system &&
+                            item.title.contains("圣诞");
+                    final baseColor = isChristmasGreeting
+                        ? (isDark
+                            ? const Color(0xFFEF5350)
+                            : const Color(0xFFE53935))
+                        : _colorForType(effectiveType, isDark);
 
                     // 「发出」使用更内敛的灰蓝色调；「收到」使用高亮主题色
                     final isOutgoing = isSent == true;
@@ -278,7 +285,9 @@ class _InboxBottomSheet extends StatelessWidget {
                                 backgroundColor:
                                 displayColor.withValues(alpha: 0.15),
                                 child: Icon(
-                                  _iconForType(effectiveType),
+                                  isChristmasGreeting
+                                      ? Icons.card_giftcard_rounded
+                                      : _iconForType(effectiveType),
                                   size: 16.5,
                                   color: displayColor,
                                 ),

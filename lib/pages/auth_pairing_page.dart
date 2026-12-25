@@ -337,8 +337,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
         if (mounted) showGoldenToast(context, "欢迎回来", "已同步云端空间");
       }
       if (mounted) {
-        setState(() {});
-        await _checkClipboardInvite();
+        widget.onEnterApp();
       }
     } catch (e) {
       if (mounted) {
@@ -494,7 +493,7 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                                         child: child,
                                       ),
                                     ),
-                                child: _auth.isLoggedIn
+                                child: (widget.isFromSettings && _auth.isLoggedIn)
                                     ? KeyedSubtree(
                                   key: const ValueKey("pairing"),
                                   child: _buildSpacePairingCard(
@@ -514,6 +513,21 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                 ),
               ),
             ),
+
+            // 圣诞限定顶部暖光小彩灯串（不拦截触摸事件）
+            if (ChristmasSeason.isActive)
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: ChristmasStringLights(
+                    height: 28,
+                    bulbCount: 11,
+                  ),
+                ),
+              ),
 
             // 圣诞限定全屏轻飘雪（不拦截触摸事件）
             if (ChristmasSeason.isActive)

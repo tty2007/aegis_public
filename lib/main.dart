@@ -1333,6 +1333,22 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             child: Column(
               children: [
                 _buildAnimatedTopBar(),
+                if (ChristmasSeason.isActive)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    height: _collapseHeader ? 0 : 22,
+                    clipBehavior: Clip.hardEdge,
+                    decoration: const BoxDecoration(),
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 200),
+                      opacity: _collapseHeader ? 0.0 : 1.0,
+                      child: const ChristmasStringLights(
+                        height: 22,
+                        bulbCount: 11,
+                      ),
+                    ),
+                  ),
                 Expanded(
                   child: FluentPageSwitcher(
                     currentIndex: _navIndex,
