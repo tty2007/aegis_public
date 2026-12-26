@@ -958,7 +958,7 @@ class _PomodoroPageState extends State<PomodoroPage>
                       SizeTransition(
                         sizeFactor: _wheelFocusAnim,
                         axis: Axis.horizontal,
-                        axisAlignment: -1.0,
+                        alignment: Alignment.centerLeft,
                         child: FadeTransition(
                           opacity: _wheelFocusAnim,
                           child: ScaleTransition(

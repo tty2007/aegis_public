@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -170,22 +169,7 @@ class NotificationService {
   }) async {
     await init();
     final now = DateTime.now();
-    if (triggerTime.isBefore(now)) {
-      if (kDebugMode) {
-        debugPrint('[Notif] skip past id=$id trigger=$triggerTime now=$now');
-      }
-      return;
-    }
-
-    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    if (kDebugMode && androidImpl != null) {
-      final enabled = await androidImpl.areNotificationsEnabled();
-      final exact = await androidImpl.canScheduleExactNotifications();
-      debugPrint(
-        '[Notif] precheck id=$id enabled=$enabled exact=$exact trigger=$triggerTime now=$now',
-      );
-    }
+    if (triggerTime.isBefore(now)) return;
 
     final tzTime = tz.TZDateTime.from(triggerTime, tz.local);
     final details = NotificationDetails(
@@ -212,13 +196,7 @@ class NotificationService {
         notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       );
-      if (kDebugMode) {
-        debugPrint('[Notif] scheduled exact id=$id at $tzTime');
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[Notif] exact FAILED id=$id err=$e, trying alarmClock');
-      }
+    } catch (_) {
       try {
         await _plugin.zonedSchedule(
           id: id,
@@ -228,13 +206,7 @@ class NotificationService {
           notificationDetails: details,
           androidScheduleMode: AndroidScheduleMode.alarmClock,
         );
-        if (kDebugMode) {
-          debugPrint('[Notif] scheduled alarmClock id=$id at $tzTime');
-        }
-      } catch (e2) {
-        if (kDebugMode) {
-          debugPrint('[Notif] alarmClock FAILED id=$id err=$e2, trying inexact');
-        }
+      } catch (_) {
         try {
           await _plugin.zonedSchedule(
             id: id,
@@ -244,22 +216,12 @@ class NotificationService {
             notificationDetails: details,
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           );
-          if (kDebugMode) {
-            debugPrint('[Notif] scheduled inexact id=$id at $tzTime');
-          }
-        } catch (e3) {
-          if (kDebugMode) {
-            debugPrint('[Notif] inexact FAILED id=$id err=$e3');
-          }
-        }
+        } catch (_) {}
       }
     }
   }
 
   Future<void> cancel(int id) async {
-    if (kDebugMode) {
-      debugPrint('[Notif] cancel id=$id');
-    }
     await _plugin.cancel(id: id);
   }
 
@@ -355,6 +317,7 @@ class NotificationService {
 
       final src = (r['source'] ?? 'todo').toString();
       final title = (r['title'] ?? '').toString();
+      if (title.startsWith('__AEGIS_')) continue;
 
       if (src == 'todo') {
         if (r['is_done'] == true) {

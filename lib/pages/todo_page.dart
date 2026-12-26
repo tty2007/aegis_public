@@ -445,6 +445,8 @@ class _TodoPageState extends State<TodoPage>
 
     for (final raw in widget.myRows) {
       if ((raw["source"] ?? "todo").toString() == "schedule") continue;
+      final rawTitle = (raw["title"] ?? "").toString();
+      if (rawTitle.startsWith("__AEGIS_")) continue;
       final id = raw["id"] as int;
       existingIds.add(id);
 
@@ -1142,7 +1144,9 @@ class _TodoPageState extends State<TodoPage>
 
         final rawSource = effectivePartnerScope
             ? widget.partnerRows
-            .where((r) => (r["source"] ?? "todo").toString() != "schedule")
+            .where((r) =>
+                (r["source"] ?? "todo").toString() != "schedule" &&
+                !(r["title"] ?? "").toString().startsWith("__AEGIS_"))
             .toList()
             : _effectiveMyRows;
 

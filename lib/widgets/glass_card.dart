@@ -13,7 +13,7 @@ class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
-    this.radius = 14,
+    this.radius = 18,
     this.padding = const EdgeInsets.all(16),
     this.showAccentBar = false,
     this.enableRealBlur = false,
@@ -26,48 +26,95 @@ class GlassCard extends StatelessWidget {
 
     final surfaceColor = enableRealBlur
         ? (dark
-        ? const Color(0xFF1E293B).withValues(alpha: 0.76)
-        : Colors.white.withValues(alpha: 0.80))
-        : (dark ? const Color(0xFF1E293B) : Colors.white);
+            ? const Color(0xFF1E293B).withValues(alpha: 0.76)
+            : Colors.white.withValues(alpha: 0.82))
+        : (dark ? const Color(0xFF1A2538) : Colors.white);
 
     final borderColor = dark
         ? (enableRealBlur
-        ? const Color(0xFF38BDF8).withValues(alpha: 0.28)
-        : Colors.white.withValues(alpha: 0.08))
+            ? const Color(0xFF38BDF8).withValues(alpha: 0.28)
+            : Colors.white.withValues(alpha: 0.10))
         : (enableRealBlur
-        ? Colors.white.withValues(alpha: 0.92)
-        : const Color(0xFF0284C7).withValues(alpha: 0.12));
+            ? Colors.white.withValues(alpha: 0.92)
+            : const Color(0xFF0284C7).withValues(alpha: 0.10));
 
     Widget cardBody = Container(
-      padding: padding,
       decoration: BoxDecoration(
-        color: surfaceColor,
+        color: dark ? null : surfaceColor,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor, width: 1.0),
+        border: Border.all(color: borderColor, width: 0.9),
+        gradient: dark
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.lerp(
+                    surfaceColor,
+                    Colors.white,
+                    enableRealBlur ? 0.06 : 0.045,
+                  )!,
+                  surfaceColor,
+                ],
+                stops: const [0.0, 0.42],
+              )
+            : null,
         boxShadow: [
           BoxShadow(
             color: dark
-                ? Colors.black.withValues(alpha: 0.22)
-                : const Color(0xFF0F294A).withValues(alpha: 0.045),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+                ? Colors.black.withValues(alpha: 0.24)
+                : const Color(0xFF0F294A).withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
-      child: Row(
-        children: [
-          if (showAccentBar)
-            Container(
-              width: 3.5,
-              height: 22,
-              margin: const EdgeInsets.only(right: 10),
-              decoration: BoxDecoration(
-                color: dark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
-                borderRadius: BorderRadius.circular(2),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Stack(
+          children: [
+            // 深色模式下极淡的顶部边缘高光线，提升层次与通透感
+            if (dark)
+              Positioned(
+                top: 0,
+                left: radius,
+                right: radius,
+                child: IgnorePointer(
+                  child: Container(
+                    height: 0.7,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.transparent,
+                          Colors.white.withValues(alpha: 0.16),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: padding,
+              child: Row(
+                children: [
+                  if (showAccentBar)
+                    Container(
+                      width: 3.5,
+                      height: 22,
+                      margin: const EdgeInsets.only(right: 10),
+                      decoration: BoxDecoration(
+                        color: dark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF0284C7),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  Expanded(child: child),
+                ],
               ),
             ),
-          Expanded(child: child),
-        ],
+          ],
+        ),
       ),
     );
 
@@ -109,7 +156,7 @@ class SciFiButton extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onPressed,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(12),
         child: Ink(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
@@ -118,12 +165,15 @@ class SciFiButton extends StatelessWidget {
                 : null,
             color: isPrimary
                 ? null
-                : (dark ? const Color(0xFF1E293B) : Colors.white),
-            borderRadius: BorderRadius.circular(9),
+                : (dark ? Colors.white.withValues(alpha: 0.055) : Colors.white),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isPrimary
-                  ? const Color(0xFF7DD3FC).withValues(alpha: 0.8)
-                  : (dark ? const Color(0xFF38BDF8).withValues(alpha: 0.35) : const Color(0xFF0284C7).withValues(alpha: 0.35)),
+                  ? const Color(0xFF7DD3FC).withValues(alpha: 0.42)
+                  : (dark
+                      ? const Color(0xFF38BDF8).withValues(alpha: 0.28)
+                      : const Color(0xFF0284C7).withValues(alpha: 0.26)),
+              width: 0.9,
             ),
           ),
           child: Row(

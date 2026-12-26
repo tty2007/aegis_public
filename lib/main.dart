@@ -177,6 +177,53 @@ class _AegisMobileAppState extends State<AegisMobileApp>
           colorSchemeSeed: const Color(0xFF0284C7),
           scaffoldBackgroundColor: const Color(0xFFEFF6FF),
           useMaterial3: true,
+          dialogTheme: DialogThemeData(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(
+                color: Colors.black.withValues(alpha: 0.06),
+                width: 0.85,
+              ),
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: const Color(0xFFF1F5F9),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide(
+                color: Colors.black.withValues(alpha: 0.05),
+                width: 0.8,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: const BorderSide(
+                color: Color(0xFF0284C7),
+                width: 1.25,
+              ),
+            ),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+          textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
         );
 
         final darkBase = ThemeData(
@@ -184,6 +231,53 @@ class _AegisMobileAppState extends State<AegisMobileApp>
           colorSchemeSeed: const Color(0xFF38BDF8),
           scaffoldBackgroundColor: const Color(0xFF0F172A),
           useMaterial3: true,
+          dialogTheme: DialogThemeData(
+            backgroundColor: const Color(0xFF151F32),
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: 0.10),
+                width: 0.85,
+              ),
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: Colors.white.withValues(alpha: 0.06),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide(
+                color: Colors.white.withValues(alpha: 0.08),
+                width: 0.8,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(13),
+              borderSide: BorderSide(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.80),
+                width: 1.25,
+              ),
+            ),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+          textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
         );
 
         // 检测到从已登录主页退出登录时，触发反向羽化幕布平滑退回登录页
@@ -428,12 +522,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     return _isHeartbeatRow(r) ||
         src == "nudge" ||
         src == "deleted" ||
-        title == "__AEGIS_TIP_SYNC__" ||
-        title == "__AEGIS_STATUS_SYNC__" ||
-        title == "__AEGIS_NUDGE__" ||
-        title == "__AEGIS_LOVE_NUDGE__" ||
-        title == "__AEGIS_SNAP_REQ__" ||
-        title == "__AEGIS_SNAP_RES__";
+        title.startsWith("__AEGIS_");
   }
 
   /// 心跳间隔收紧至 30 秒，让在线状态同步更及时
@@ -1573,26 +1662,40 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             child: Column(
               children: [
                 _buildAnimatedTopBar(),
-                if (ChristmasSeason.isActive)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    height: _collapseHeader ? 0 : 22,
-                    clipBehavior: Clip.hardEdge,
-                    decoration: const BoxDecoration(),
-                    child: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 200),
-                      opacity: _collapseHeader ? 0.0 : 1.0,
-                      child: const ChristmasStringLights(
-                        height: 22,
-                        bulbCount: 11,
-                      ),
-                    ),
-                  ),
                 Expanded(
-                  child: FluentPageSwitcher(
-                    currentIndex: _navIndex,
-                    pages: pages,
+                  child: Stack(
+                    children: [
+                      AnimatedPadding(
+                        duration: const Duration(milliseconds: 260),
+                        curve: Curves.easeOutCubic,
+                        padding: EdgeInsets.only(
+                          top: (ChristmasSeason.isActive && !_collapseHeader)
+                              ? 22
+                              : 0,
+                        ),
+                        child: FluentPageSwitcher(
+                          currentIndex: _navIndex,
+                          pages: pages,
+                        ),
+                      ),
+                      if (ChristmasSeason.isActive)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              duration: const Duration(milliseconds: 200),
+                              opacity: _collapseHeader ? 0.0 : 1.0,
+                              child: const ChristmasStringLights(
+                                height: 22,
+                                haloOverflow: 20,
+                                bulbCount: 11,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
@@ -1687,31 +1790,55 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                 WeatherService.instance,
               ]),
               builder: (context, _) {
-                if (!widget.settings.weatherEffectEnabled) {
-                  return const SizedBox.shrink();
-                }
-                final kind = WeatherService.instance.current?.kind ??
-                    WeatherKind.none;
-                if (kind == WeatherKind.none) {
-                  return const SizedBox.shrink();
-                }
-                // 圣诞期间已渲染六角飘雪时，避免叠加两层雪花
-                if (ChristmasSeason.isActive && kind.isSnow) {
-                  return const SizedBox.shrink();
-                }
-                return WeatherAmbientOverlay(
-                  kind: kind,
-                  enabled: true,
-                  intensity: widget.settings.weatherIntensity,
-                  calmMode: _navIndex == 2,
+                final weatherOn = widget.settings.weatherEffectEnabled;
+                final kind = weatherOn
+                    ? (WeatherService.instance.current?.kind ??
+                        WeatherKind.none)
+                    : WeatherKind.none;
+                final isWetWeather = kind == WeatherKind.lightRain ||
+                    kind == WeatherKind.moderateRain ||
+                    kind == WeatherKind.heavyRain ||
+                    kind == WeatherKind.thunder ||
+                    kind.isSnow;
+
+                // 方案 A（智能避让）：
+                // 1. 圣诞季遇到真雨/真雪/雷暴时，隐藏圣诞飘雪，交给真实天气动效；
+                // 2. 其他天气（晴/夜/阴/雾/风）自动把天气动效切换为柔化轻量模式，并将圣诞飘雪减半，画面更清爽。
+                final showWeather = weatherOn && kind != WeatherKind.none;
+                final showChristmasSnow = ChristmasSeason.isActive &&
+                    ChristmasSeason.enableSnowOverlay &&
+                    !(showWeather && isWetWeather);
+                final softenWeather = _navIndex == 2 ||
+                    (ChristmasSeason.isActive &&
+                        ChristmasSeason.enableSnowOverlay &&
+                        !isWetWeather);
+                final snowCount =
+                    (showWeather && !isWetWeather) ? 22 : 34;
+
+                return Stack(
+                  children: [
+                    if (showWeather)
+                      Positioned.fill(
+                        child: WeatherAmbientOverlay(
+                          kind: kind,
+                          enabled: true,
+                          intensity: (ChristmasSeason.isActive &&
+                                  ChristmasSeason.enableSnowOverlay &&
+                                  !isWetWeather)
+                              ? "soft"
+                              : widget.settings.weatherIntensity,
+                          calmMode: softenWeather,
+                        ),
+                      ),
+                    if (showChristmasSnow)
+                      Positioned.fill(
+                        child: ChristmasSnowOverlay(flakeCount: snowCount),
+                      ),
+                  ],
                 );
               },
             ),
           ),
-          if (ChristmasSeason.isActive)
-            const Positioned.fill(
-              child: ChristmasSnowOverlay(flakeCount: 38),
-            ),
         ],
       ),
     );
@@ -2076,7 +2203,7 @@ class _PrivacyConsentGate extends StatelessWidget {
         backgroundColor: bgColor,
         body: Stack(
           children: [
-            if (ChristmasSeason.isActive)
+            if (ChristmasSeason.isActive && ChristmasSeason.enableSnowOverlay)
               const Positioned.fill(
                 child: ChristmasSnowOverlay(flakeCount: 28),
               ),

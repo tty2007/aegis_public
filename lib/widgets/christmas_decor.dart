@@ -7,6 +7,9 @@ class ChristmasSeason {
   /// 调试或远程控制时可改为 true 强制开启
   static bool forceEnable = false;
 
+  /// 是否显示全屏圣诞飘雪层（临时隐藏时设为 false，保留代码供下次圣诞节启用）
+  static bool enableSnowOverlay = false;
+
   static bool get isActive {
     if (forceEnable) return true;
     final now = DateTime.now();
@@ -192,7 +195,7 @@ class _SnowLanding {
   final double maxRadius;
   final double speed;
   final bool isCrystal;
-  double life; // 0 -> 1
+  double life = 0.0; // 0 -> 1
 
   _SnowLanding({
     required this.x,
@@ -200,7 +203,6 @@ class _SnowLanding {
     required this.maxRadius,
     required this.speed,
     required this.isCrystal,
-    this.life = 0.0,
   });
 }
 
@@ -473,12 +475,14 @@ class _SantaHatPainter extends CustomPainter {
 /// 3. 顶部暖光小彩灯串：轻垂弧线 + 暖黄/红/绿/琥珀小灯泡呼吸闪烁（不拦截触摸事件）
 class ChristmasStringLights extends StatefulWidget {
   final double height;
+  final double haloOverflow;
   final bool enabled;
   final int bulbCount;
 
   const ChristmasStringLights({
     super.key,
     this.height = 24,
+    this.haloOverflow = 0,
     this.enabled = true,
     this.bulbCount = 11,
   });
@@ -542,7 +546,7 @@ class _ChristmasStringLightsState extends State<ChristmasStringLights>
       child: RepaintBoundary(
         child: SizedBox(
           width: double.infinity,
-          height: widget.height,
+          height: widget.height + widget.haloOverflow,
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, _) => CustomPaint(
@@ -550,6 +554,7 @@ class _ChristmasStringLightsState extends State<ChristmasStringLights>
                 progress: _controller.value,
                 isDark: isDark,
                 bulbCount: widget.bulbCount,
+                wireHeight: widget.height,
               ),
             ),
           ),
@@ -563,6 +568,7 @@ class _StringLightsPainter extends CustomPainter {
   final double progress;
   final bool isDark;
   final int bulbCount;
+  final double wireHeight;
 
   static const List<Color> _lightPalette = [
     Color(0xFFFFB703), // 暖金黄
@@ -582,6 +588,7 @@ class _StringLightsPainter extends CustomPainter {
     required this.progress,
     required this.isDark,
     required this.bulbCount,
+    required this.wireHeight,
   });
 
   double _wireY(double t, double h) {
@@ -593,7 +600,7 @@ class _StringLightsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    final h = size.height;
+    final h = wireHeight;
     if (w <= 0 || h <= 0) return;
 
     // 1. 绘制细电线
@@ -644,9 +651,9 @@ class _StringLightsPainter extends CustomPainter {
       final baseColor = palette[i % palette.length];
       final bulbCenter = Offset(x, wy + 5.6);
 
-      // 柔光晕
-      final glowRadius = (isDark ? 12.5 : 9.0) * (0.85 + 0.25 * twinkle);
-      final glowAlpha = (isDark ? 0.52 : 0.30) * glowStrength;
+      // 柔和自然溢出的光晕（允许向下平滑洒落在卡片上缘，无截断硬边）
+      final glowRadius = (isDark ? 17.5 : 12.5) * (0.86 + 0.24 * twinkle);
+      final glowAlpha = (isDark ? 0.48 : 0.28) * glowStrength;
       glowPaint.shader = RadialGradient(
         colors: [
           baseColor.withValues(alpha: glowAlpha),

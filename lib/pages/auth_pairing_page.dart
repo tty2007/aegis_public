@@ -1334,15 +1334,12 @@ class _LogoTypewriterBubble extends StatefulWidget {
   final Color accent;
   final Animation<double> moodAnimation;
   final String? errorText;
-  final VoidCallback? onErrorExited;
 
   const _LogoTypewriterBubble({
-    super.key,
     required this.isDark,
     required this.accent,
     required this.moodAnimation,
     this.errorText,
-    this.onErrorExited,
   });
 
   @override
@@ -1481,7 +1478,6 @@ class _LogoTypewriterBubbleState extends State<_LogoTypewriterBubble> {
       _charCount = 0;
       _isDeleting = false;
     });
-    widget.onErrorExited?.call();
     _pauseTimer = Timer(const Duration(milliseconds: 180), () {
       if (mounted) _startTyping();
     });
