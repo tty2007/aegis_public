@@ -37,32 +37,28 @@ class LiquidGlassNavBar extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(18, 0, 18, bottomPadding > 0 ? bottomPadding + 6 : 14),
       child: Center(
         heightFactor: 1.0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Container(
-            height: 66,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(33),
-              boxShadow: [
-                BoxShadow(
-                  color: (isDark ? Colors.black : const Color(0xFF0F172A))
-                      .withValues(alpha: isDark ? 0.42 : 0.12),
-                  blurRadius: 26,
-                  spreadRadius: -4,
-                  offset: const Offset(0, 10),
-                ),
-                BoxShadow(
-                  color: accentColor.withValues(alpha: isDark ? 0.12 : 0.08),
-                  blurRadius: 16,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(33),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: CustomPaint(
+        child: RepaintBoundary(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Container(
+              height: 66,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(33),
+                boxShadow: [
+                  BoxShadow(
+                    color: (isDark ? Colors.black : const Color(0xFF0F172A))
+                        .withValues(alpha: isDark ? 0.36 : 0.10),
+                    blurRadius: 18,
+                    spreadRadius: -3,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(33),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: CustomPaint(
                   foregroundPainter: _LiquidRimPainter(isDark: isDark),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -159,6 +155,7 @@ class LiquidGlassNavBar extends StatelessWidget {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -211,11 +208,11 @@ class _LiquidNavButton extends StatelessWidget {
                   color: selected ? accentColor : inactiveColor,
                 ),
               ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

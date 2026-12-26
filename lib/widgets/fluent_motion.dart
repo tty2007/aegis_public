@@ -145,8 +145,8 @@ class _SpringPressWrapperState extends State< SpringPressWrapper > {
       onLongPress: widget.onLongPress,
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: Duration(milliseconds: _pressed ? 90 : 220),
-        curve: _pressed ? Curves.easeOut : Curves.elasticOut,
+        duration: Duration(milliseconds: _pressed ? 70 : 150),
+        curve: Curves.easeOutCubic,
         child: widget.child,
       ),
     );

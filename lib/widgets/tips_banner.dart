@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/app_settings.dart';
+import '../services/weather_service.dart';
 
 class TipsBanner extends StatefulWidget {
   final AppSettings? settings;
@@ -43,6 +44,11 @@ class _TipsBannerState extends State<TipsBanner>
 
     if (s.enableMilestone && s.milestoneDate != null) {
       addUnique("${s.milestoneTitle} · 第 ${s.milestoneDays} 天");
+    }
+    // 搭档遇到恶劣/极端天气（雷暴/雨/雪/大风/雾霾/太冷/太热）时自动柔和提示
+    final careTip = WeatherService.instance.partnerWeather?.partnerCareTip;
+    if (careTip != null) {
+      addUnique(careTip);
     }
     for (final tip in s.partnerTips) {
       addUnique(tip);

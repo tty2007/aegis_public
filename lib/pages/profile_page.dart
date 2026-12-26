@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/weather_service.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
 import '../core/gitee_updater.dart';
@@ -889,6 +890,61 @@ class _ProfilePageState extends State<ProfilePage> {
                             onSyncNow: widget.onSyncNow,
                           ),
                         ),
+                        if (hasPartner)
+                          ListenableBuilder(
+                            listenable: WeatherService.instance,
+                            builder: (context, _) {
+                              final myW = WeatherService.instance.current;
+                              final ptW =
+                                  WeatherService.instance.partnerWeather;
+                              if (myW == null && ptW == null) {
+                                return const SizedBox.shrink();
+                              }
+                              final parts = <String>[];
+                              if (myW != null) parts.add(myW.compactLabel);
+                              if (ptW != null) parts.add(ptW.compactLabel);
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _hairline(),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.wb_sunny_outlined,
+                                          size: 16,
+                                          color: accent.withValues(alpha: 0.85),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            parts.join("  ·  "),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: (isDark
+                                                      ? Colors.white
+                                                      : const Color(0xFF0F172A))
+                                                  .withValues(alpha: 0.72),
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
                       ],
                     ),
                   ),

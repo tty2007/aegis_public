@@ -1828,6 +1828,9 @@ class _MainHomeScreenState extends State<MainHomeScreen>
                               ? "soft"
                               : widget.settings.weatherIntensity,
                           calmMode: softenWeather,
+                          goldenHour: WeatherService
+                                  .instance.current?.isGoldenHour ??
+                              false,
                         ),
                       ),
                     if (showChristmasSnow)

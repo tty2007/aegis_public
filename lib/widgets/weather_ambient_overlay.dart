@@ -8,6 +8,7 @@ class WeatherAmbientOverlay extends StatefulWidget {
   final bool enabled;
   final String intensity; // "soft" | "normal"
   final bool calmMode; // 专注页自动柔化模式（降低透明度与速度，屏蔽闪电/浮叶/旋风）
+  final bool goldenHour; // 日出/日落前后 30 分钟黄金一小时氛围色调
 
   const WeatherAmbientOverlay({
     super.key,
@@ -15,6 +16,7 @@ class WeatherAmbientOverlay extends StatefulWidget {
     this.enabled = true,
     this.intensity = "soft",
     this.calmMode = false,
+    this.goldenHour = false,
   });
 
   @override
@@ -282,6 +284,7 @@ class _WeatherAmbientOverlayState extends State<WeatherAmbientOverlay>
               isDark: isDark,
               alphaFactor: alphaFactor,
               calmMode: widget.calmMode,
+              goldenHour: widget.goldenHour,
             ),
           ),
         ),
@@ -517,6 +520,7 @@ class _WeatherPainter extends CustomPainter {
   final bool isDark;
   final double alphaFactor;
   final bool calmMode;
+  final bool goldenHour;
 
   _WeatherPainter({
     required this.kind,
@@ -528,6 +532,7 @@ class _WeatherPainter extends CustomPainter {
     required this.isDark,
     required this.alphaFactor,
     this.calmMode = false,
+    this.goldenHour = false,
   });
 
   double _a(double base) => (base * alphaFactor).clamp(0.0, 0.88);
@@ -585,7 +590,13 @@ class _WeatherPainter extends CustomPainter {
       size.height * 0.02 + cos(elapsed * 0.22) * 3.5,
     );
 
-    // 1. 右上角宽幅暖色天光（径向自然衰减至透明，绝无硬边）
+    // 1. 右上角宽幅暖色天光（黄金一小时自动晕染成晚霞暖橘/晨曦粉金）
+    final skyOuterColor = goldenHour
+        ? (isDark ? const Color(0xFFFF7E5F) : const Color(0xFFFB7185))
+        : (isDark ? const Color(0xFFFFB703) : const Color(0xFFF59E0B));
+    final skyMidColor = goldenHour
+        ? (isDark ? const Color(0xFFFFB88C) : const Color(0xFFFDBA74))
+        : (isDark ? const Color(0xFFFFD166) : const Color(0xFFFDE68A));
     final skyRadius = size.width * 0.98 * breathRadius;
     canvas.drawCircle(
       sunCenter,
@@ -593,10 +604,8 @@ class _WeatherPainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            (isDark ? const Color(0xFFFFB703) : const Color(0xFFF59E0B))
-                .withValues(alpha: _a((isDark ? 0.17 : 0.22) * pulse)),
-            (isDark ? const Color(0xFFFFD166) : const Color(0xFFFDE68A))
-                .withValues(alpha: _a((isDark ? 0.08 : 0.10) * pulse)),
+            skyOuterColor.withValues(alpha: _a((isDark ? 0.20 : 0.24) * pulse)),
+            skyMidColor.withValues(alpha: _a((isDark ? 0.09 : 0.11) * pulse)),
             Colors.transparent,
           ],
           stops: const [0.0, 0.44, 1.0],
@@ -604,9 +613,13 @@ class _WeatherPainter extends CustomPainter {
     );
 
     // 2. 4 道四周完全羽化的柔光光柱（缓慢摇曳 + 错相明暗呼吸）
-    final beamColors = isDark
-        ? [const Color(0xFFFFD166), const Color(0xFFFFE599)]
-        : [const Color(0xFFF59E0B), const Color(0xFFFCD34D)];
+    final beamColors = goldenHour
+        ? (isDark
+            ? [const Color(0xFFFF9A76), const Color(0xFFFFD1A9)]
+            : [const Color(0xFFFB923C), const Color(0xFFFDA4AF)])
+        : (isDark
+            ? [const Color(0xFFFFD166), const Color(0xFFFFE599)]
+            : [const Color(0xFFF59E0B), const Color(0xFFFCD34D)]);
     final beamPaint = Paint()..style = PaintingStyle.fill;
 
     for (int i = 0; i < 4; i++) {

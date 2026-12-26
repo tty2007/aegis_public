@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
@@ -36,19 +37,66 @@ class SchedulePage extends StatefulWidget {
   State<SchedulePage> createState() => _SchedulePageState();
 }
 
-class _SchedulePageState extends State<SchedulePage> {
+class _SchedulePageState extends State<SchedulePage>
+    with SingleTickerProviderStateMixin {
   static const Color _themeBlue = Color(0xFF0284C7);
   static const Color _myScheduleColor = Color(0xFFF59E0B);
   static const Color _partnerScheduleColor = Color(0xFF8B5CF6);
+  static const int _minYear = 1970;
+  static const int _maxYear = 2100;
+  static const int _totalMonths = (_maxYear - _minYear + 1) * 12;
+  static const int _totalYears = _maxYear - _minYear + 1;
 
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime _selectedDay =
-  DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+      DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
 
   String _viewScope = "both";
-  int _monthDirection = 1;
+  bool _isYearView = false;
+  bool _isYearViewRouteOpen = false;
+  final Map<int, Offset> _activePointers = {};
+  final ValueNotifier<bool> _isPinching = ValueNotifier<bool>(false);
+  double? _pinchInitialDistance;
+  bool _pinchTriggered = false;
   int _dayDirection = 1;
   bool _isHeaderCollapsed = false;
+
+  late final PageController _monthPageCtrl = PageController(
+    initialPage: _monthToPage(_focusedMonth),
+  );
+  late final PageController _yearPageCtrl = PageController(
+    initialPage: _yearToPage(_focusedMonth.year),
+  );
+  // 统一年/月变形进度（0.0 = 日程表月视图，1.0 = 全屏年视图），单控制器锁步驱动两端无接缝
+  late final AnimationController _yearMorphCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+    value: 0.0,
+  );
+  int _morphAnchorMonth = DateTime.now().month;
+
+  static int _monthToPage(DateTime m) =>
+      ((m.year - _minYear) * 12 + (m.month - 1)).clamp(0, _totalMonths - 1);
+
+  static DateTime _pageToMonth(int page) =>
+      DateTime(_minYear + page ~/ 12, page % 12 + 1);
+
+  static int _yearToPage(int year) => (year - _minYear).clamp(0, _totalYears - 1);
+
+  static Alignment _alignmentForMonth(int m) {
+    final col = (m - 1) % 3;
+    final row = (m - 1) ~/ 3;
+    return Alignment(-0.66 + col * 0.66, -0.56 + row * 0.42);
+  }
+
+  @override
+  void dispose() {
+    _monthPageCtrl.dispose();
+    _yearPageCtrl.dispose();
+    _yearMorphCtrl.dispose();
+    _isPinching.dispose();
+    super.dispose();
+  }
 
   final Set<int> _optimisticDeleted = {};
   final List<ScheduleItem> _optimisticAdded = [];
@@ -351,29 +399,205 @@ class _SchedulePageState extends State<SchedulePage> {
   void _selectDay(DateTime target) {
     final normalized = DateTime(target.year, target.month, target.day);
     final targetMonth = DateTime(normalized.year, normalized.month);
-    if (_fmtDate(normalized) == _fmtDate(_selectedDay) &&
-        targetMonth == _focusedMonth) {
+    final monthChanged = targetMonth != _focusedMonth;
+    if (!_isYearView &&
+        _fmtDate(normalized) == _fmtDate(_selectedDay) &&
+        !monthChanged) {
       return;
     }
-    unawaited(HapticEngine.instance.mechanicalTick());
     setState(() {
       _dayDirection = normalized.isBefore(_selectedDay) ? -1 : 1;
       _selectedDay = normalized;
-      if (targetMonth != _focusedMonth) {
-        _monthDirection = targetMonth.isBefore(_focusedMonth) ? -1 : 1;
+      if (monthChanged) {
         _focusedMonth = targetMonth;
+      }
+      _isYearView = false;
+    });
+    if (monthChanged) {
+      final targetPage = _monthToPage(targetMonth);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_monthPageCtrl.hasClients) return;
+        final currentPage = _monthPageCtrl.page?.round() ?? targetPage;
+        if ((currentPage - targetPage).abs() <= 2) {
+          _monthPageCtrl.animateToPage(
+            targetPage,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+          );
+        } else {
+          _monthPageCtrl.jumpToPage(targetPage);
+        }
+      });
+    }
+  }
+
+  void _jumpToYearMonth(
+    int year,
+    int month, {
+    bool exitYearView = true,
+    bool triggerHaptic = true,
+  }) {
+    final target = DateTime(year.clamp(_minYear, _maxYear), month);
+    final targetPage = _monthToPage(target);
+    if (_monthPageCtrl.hasClients) {
+      _monthPageCtrl.jumpToPage(targetPage);
+    }
+    setState(() {
+      _focusedMonth = target;
+      if (exitYearView) _isYearView = false;
+    });
+    if (!_monthPageCtrl.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_monthPageCtrl.hasClients) return;
+        _monthPageCtrl.jumpToPage(targetPage);
+      });
+    }
+  }
+
+  void _handlePinchPointerDown(PointerDownEvent e) {
+    _activePointers[e.pointer] = e.position;
+    if (_activePointers.length == 2) {
+      if (!_isPinching.value) _isPinching.value = true;
+      _morphAnchorMonth = _focusedMonth.month;
+      final pts = _activePointers.values.toList(growable: false);
+      _pinchInitialDistance = (pts[0] - pts[1]).distance;
+      _pinchTriggered = false;
+    } else if (_activePointers.length > 2) {
+      if (!_isPinching.value) _isPinching.value = true;
+      _pinchInitialDistance = null;
+    }
+  }
+
+  void _handlePinchPointerMove(PointerMoveEvent e) {
+    if (!_activePointers.containsKey(e.pointer)) return;
+    _activePointers[e.pointer] = e.position;
+    if (_pinchTriggered ||
+        _isYearViewRouteOpen ||
+        _activePointers.length != 2) {
+      return;
+    }
+    final initDist = _pinchInitialDistance;
+    if (initDist == null || initDist < 90.0) return;
+
+    final pts = _activePointers.values.toList(growable: false);
+    final curDist = (pts[0] - pts[1]).distance;
+    final ratio = 1.0 - (curDist / initDist);
+    if (ratio > 0.01) {
+      _yearMorphCtrl.value = (ratio / 0.56).clamp(0.0, 0.48);
+    }
+    if (curDist <= initDist * 0.72 || (initDist - curDist) >= 58.0) {
+      _pinchTriggered = true;
+      _toggleYearView(toYear: true, fromPinch: true);
+    }
+  }
+
+  void _handlePinchPointerEnd(PointerEvent e) {
+    _activePointers.remove(e.pointer);
+    if (_activePointers.length < 2) {
+      if (!_pinchTriggered &&
+          !_isYearViewRouteOpen &&
+          _yearMorphCtrl.value > 0.0) {
+        _yearMorphCtrl.animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      _pinchInitialDistance = null;
+      _pinchTriggered = false;
+    }
+    if (_activePointers.isEmpty && _isPinching.value) {
+      _isPinching.value = false;
+    }
+  }
+
+  void _toggleYearView({bool? toYear, bool fromPinch = false}) {
+    if (toYear == false || _isYearViewRouteOpen) return;
+    _isYearViewRouteOpen = true;
+    _activePointers.clear();
+    _pinchInitialDistance = null;
+    _pinchTriggered = false;
+    if (_isPinching.value) _isPinching.value = false;
+
+    _morphAnchorMonth = _focusedMonth.month;
+    final double startMorph =
+        fromPinch ? _yearMorphCtrl.value.clamp(0.0, 0.55) : 0.0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSundayStart = widget.settings.weekStartDay == 7;
+
+    final route = PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: Duration(milliseconds: fromPinch ? 280 : 340),
+      reverseTransitionDuration: const Duration(milliseconds: 340),
+      pageBuilder: (ctx, anim, __) {
+        return _YearMorphRouteSync(
+          animation: anim,
+          startMorph: startMorph,
+          onProgress: (v) {
+            if (mounted && _yearMorphCtrl.value != v) {
+              _yearMorphCtrl.value = v;
+            }
+          },
+          child: _FullScreenYearViewPage(
+            initialYear: _focusedMonth.year,
+            selectedMonth: _focusedMonth.month,
+            minYear: _minYear,
+            maxYear: _maxYear,
+            isSundayStart: isSundayStart,
+            isDark: isDark,
+            themeBlue: _themeBlue,
+            morphProgress: _yearMorphCtrl,
+            anchorMonthGetter: () => _morphAnchorMonth,
+            onPickMonth: (y, m) {
+              // 在 t == 1.0（底层日程表完全隐藏）的瞬间一次性同步切好目标月份，后续 340ms 展开全程零 setState / jumpToPage
+              _morphAnchorMonth = m;
+              if (mounted) {
+                _jumpToYearMonth(
+                  y,
+                  m,
+                  exitYearView: true,
+                  triggerHaptic: false,
+                );
+              }
+              Navigator.of(ctx).pop();
+            },
+          ),
+        );
+      },
+    );
+
+    Navigator.of(context).push(route).then((_) {
+      _isYearViewRouteOpen = false;
+      if (!mounted) return;
+      if (_yearMorphCtrl.value != 0.0) {
+        _yearMorphCtrl.value = 0.0;
       }
     });
   }
 
-  void _jumpToYearMonth(int year, int month) {
-    final target = DateTime(year, month);
-    if (target == _focusedMonth) return;
-    HapticFeedback.selectionClick();
-    setState(() {
-      _monthDirection = target.isBefore(_focusedMonth) ? -1 : 1;
-      _focusedMonth = target;
-    });
+  void _goToday() {
+    final now = DateTime.now();
+    if (_isYearView) {
+      final targetYearPage = _yearToPage(now.year);
+      setState(() {
+        _focusedMonth = DateTime(now.year, now.month);
+        _selectedDay = DateTime(now.year, now.month, now.day);
+      });
+      if (_yearPageCtrl.hasClients) {
+        final cur = _yearPageCtrl.page?.round() ?? targetYearPage;
+        if ((cur - targetYearPage).abs() <= 3) {
+          _yearPageCtrl.animateToPage(
+            targetYearPage,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+          );
+        } else {
+          _yearPageCtrl.jumpToPage(targetYearPage);
+        }
+      }
+    } else {
+      _selectDay(now);
+    }
   }
 
   Future<void> _showYearMonthPicker() async {
@@ -600,14 +824,6 @@ class _SchedulePageState extends State<SchedulePage> {
     if (picked != null && mounted) {
       _jumpToYearMonth(picked.year, picked.month);
     }
-  }
-
-  void _changeMonth(int delta) {
-    unawaited(HapticEngine.instance.mechanicalTick());
-    setState(() {
-      _monthDirection = delta >= 0 ? 1 : -1;
-      _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + delta);
-    });
   }
 
   Future<void> _showScheduleDetailSheet(ScheduleItem ev) async {
@@ -1378,16 +1594,78 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
-  Widget _buildCalendarCard() {
-    final firstDay = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
-    final isSundayStart = widget.settings.weekStartDay == 7;
-    final startOffset =
-    isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
-    final gridStart = firstDay.subtract(Duration(days: startOffset));
-    final todayStr = _fmtDate(DateTime.now());
-    final selStr = _fmtDate(_selectedDay);
+  /// 极轻量计算整页 42 天是否有我的/对方日程（bit 0 = 我，bit 1 = 对方），零 Map 分配与标签正则开销
+  List<int> _computeMonthDotFlags(DateTime gridStart) {
+    final flags = List<int>.filled(42, 0);
     final scope = _effectiveScope;
-    final hasPartner = AuthSpaceService.instance.hasPartner;
+
+    void mark(List<ScheduleItem> rows, int bit) {
+      for (final r in rows) {
+        final src = (r["source"] ?? "todo").toString();
+        if (src != "schedule") continue;
+
+        final dStr = (r["date_str"] ?? "").toString();
+        final note = (r["note"] ?? "").toString();
+        final cat = (r["category"] ?? "schedule").toString();
+        final origDate = _parseDate(dStr);
+
+        if (origDate == null) {
+          for (int i = 0; i < 42; i++) {
+            if ((flags[i] & bit) != 0) continue;
+            if (dStr == _fmtDate(gridStart.add(Duration(days: i)))) {
+              flags[i] |= bit;
+              break;
+            }
+          }
+          continue;
+        }
+
+        final isRecurring = note.contains("[DAILY]") ||
+            note.contains("[WEEKLY]") ||
+            note.contains("[MONTHLY]") ||
+            note.contains("[YEARLY]") ||
+            note.contains("[CUSTOM:") ||
+            cat == "birthday" ||
+            cat == "anniversary";
+
+        if (!isRecurring) {
+          final diff = DateTime(origDate.year, origDate.month, origDate.day)
+              .difference(DateTime(gridStart.year, gridStart.month, gridStart.day))
+              .inDays;
+          if (diff >= 0 && diff < 42) {
+            flags[diff] |= bit;
+          }
+          continue;
+        }
+
+        for (int i = 0; i < 42; i++) {
+          if ((flags[i] & bit) != 0) continue;
+          final d = gridStart.add(Duration(days: i));
+          if (_matchesScheduleDate(origDate, d, note, cat)) {
+            flags[i] |= bit;
+          }
+        }
+      }
+    }
+
+    if (scope == "mine" || scope == "both") mark(_effectiveMyRows, 1);
+    if (scope == "partner" || scope == "both") mark(widget.partnerRows, 2);
+    return flags;
+  }
+
+  Widget _buildMonthGridPage({
+    required DateTime month,
+    required bool isSundayStart,
+    required String todayStr,
+    required String selStr,
+    required double cellWidth,
+    required double cellHeight,
+  }) {
+    final firstDay = DateTime(month.year, month.month, 1);
+    final leadingDays =
+        isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
+    final gridStart = firstDay.subtract(Duration(days: leadingDays));
+    final dotFlags = _computeMonthDotFlags(gridStart);
 
     int? selCol;
     int? selRow;
@@ -1398,6 +1676,318 @@ class _SchedulePageState extends State<SchedulePage> {
         break;
       }
     }
+
+    return RepaintBoundary(
+      child: Stack(
+        children: [
+          if (selCol != null && selRow != null)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
+              left: selCol * cellWidth + 2,
+              top: selRow * cellHeight + 2,
+              width: cellWidth - 4,
+              height: cellHeight - 4,
+              child: IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: _themeBlue.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _themeBlue, width: 1.4),
+                  ),
+                ),
+              ),
+            ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int row = 0; row < 6; row++)
+                Row(
+                  children: [
+                    for (int col = 0; col < 7; col++)
+                      Builder(
+                        builder: (_) {
+                          final idx = row * 7 + col;
+                          final d = gridStart.add(Duration(days: idx));
+                          final dStr = _fmtDate(d);
+                          final inMonth = d.month == month.month;
+                          final isSel = dStr == selStr;
+                          final isToday = dStr == todayStr;
+
+                          final flag = dotFlags[idx];
+                          final hasMine = (flag & 1) != 0;
+                          final hasPartnerEv = (flag & 2) != 0;
+                          final hasAny = flag != 0;
+                          final isBoth = hasMine && hasPartnerEv;
+
+                          return SizedBox(
+                            width: cellWidth,
+                            height: cellHeight,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _selectDay(d),
+                              child: Container(
+                                margin: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  color: (!isSel && isToday)
+                                      ? _themeBlue.withValues(alpha: 0.08)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: (!isSel && isToday)
+                                      ? Border.all(
+                                          color: _themeBlue
+                                              .withValues(alpha: 0.42),
+                                          width: 1,
+                                        )
+                                      : null,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      "${d.day}",
+                                      style: TextStyle(
+                                        fontWeight: (isSel || isToday)
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                        color: isSel
+                                            ? _themeBlue
+                                            : (inMonth
+                                                ? (isToday ? _themeBlue : null)
+                                                : Colors.grey),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    SizedBox(
+                                      height: 6.5,
+                                      child: hasAny
+                                          ? Center(
+                                              child: Container(
+                                                width: isBoth ? 6.5 : 5.5,
+                                                height: isBoth ? 6.5 : 5.5,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: isBoth
+                                                      ? null
+                                                      : (hasMine
+                                                          ? _myScheduleColor
+                                                          : _partnerScheduleColor),
+                                                  gradient: isBoth
+                                                      ? const LinearGradient(
+                                                          begin: Alignment
+                                                              .centerLeft,
+                                                          end: Alignment
+                                                              .centerRight,
+                                                          stops: [0.5, 0.5],
+                                                          colors: [
+                                                            _myScheduleColor,
+                                                            _partnerScheduleColor,
+                                                          ],
+                                                        )
+                                                      : null,
+                                                ),
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 仿 HyperOS 日历的 3×4 全年迷你月历页（支持左右丝滑切年、点击任意月份缩放进入月视图）
+  Widget _buildYearGridPage({
+    required int year,
+    required bool isSundayStart,
+    required DateTime now,
+    required bool isDark,
+  }) {
+    final weekShort = isSundayStart
+        ? const ["日", "一", "二", "三", "四", "五", "六"]
+        : const ["一", "二", "三", "四", "五", "六", "日"];
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const double mainSpacing = 4.0;
+        const double crossSpacing = 6.0;
+        final cellW = (constraints.maxWidth - crossSpacing * 2) / 3.0;
+        final cellH = (constraints.maxHeight - mainSpacing * 3) / 4.0;
+        final aspect = (cellW / cellH.clamp(40.0, 240.0)).clamp(0.55, 1.5);
+
+        return GridView.builder(
+          padding: EdgeInsets.zero,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: mainSpacing,
+            crossAxisSpacing: crossSpacing,
+            childAspectRatio: aspect,
+          ),
+          itemCount: 12,
+          itemBuilder: (ctx, idx) {
+        final month = idx + 1;
+        final isThisMonth = year == now.year && month == now.month;
+        final isFocused =
+            year == _focusedMonth.year && month == _focusedMonth.month;
+        final firstDay = DateTime(year, month, 1);
+        final daysInMonth = DateTime(year, month + 1, 0).day;
+        final leading =
+            isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _jumpToYearMonth(year, month, exitYearView: true),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
+              decoration: BoxDecoration(
+                color: isFocused
+                    ? _themeBlue.withValues(alpha: isDark ? 0.14 : 0.07)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: isFocused
+                    ? Border.all(
+                        color: _themeBlue.withValues(alpha: 0.35),
+                        width: 0.85,
+                      )
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "$month月",
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.05,
+                      fontWeight: FontWeight.w800,
+                      color: isThisMonth ? _themeBlue : textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  Row(
+                    children: [
+                      for (final w in weekShort)
+                        Expanded(
+                          child: Center(
+                            child: Text(
+                              w,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 6.8,
+                                height: 1.0,
+                                fontWeight: FontWeight.w600,
+                                color: (w == "六" || w == "日")
+                                    ? _themeBlue.withValues(alpha: 0.65)
+                                    : textColor.withValues(alpha: 0.38),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 1),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        for (int r = 0; r < 6; r++)
+                          Expanded(
+                            child: Row(
+                              children: [
+                                for (int c = 0; c < 7; c++)
+                                  Expanded(
+                                    child: Builder(
+                                      builder: (_) {
+                                        final cellIdx = r * 7 + c;
+                                        final day = cellIdx - leading + 1;
+                                        if (day < 1 || day > daysInMonth) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        final isTodayCell =
+                                            isThisMonth && day == now.day;
+                                        return Center(
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Container(
+                                              width: 12,
+                                              height: 12,
+                                              alignment: Alignment.center,
+                                              decoration: isTodayCell
+                                                  ? const BoxDecoration(
+                                                      color: _themeBlue,
+                                                      shape: BoxShape.circle,
+                                                    )
+                                                  : null,
+                                              child: Text(
+                                                "$day",
+                                                style: TextStyle(
+                                                  fontSize: 7.8,
+                                                  height: 1.0,
+                                                  fontWeight: isTodayCell
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w500,
+                                                  color: isTodayCell
+                                                      ? Colors.white
+                                                      : textColor.withValues(
+                                                          alpha: 0.78,
+                                                        ),
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildCalendarCard() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isSundayStart = widget.settings.weekStartDay == 7;
+    final now = DateTime.now();
+    final todayStr = _fmtDate(now);
+    final selStr = _fmtDate(_selectedDay);
+    final hasPartner = AuthSpaceService.instance.hasPartner;
+
+    final isViewingToday = _isYearView
+        ? (_focusedMonth.year == now.year)
+        : (_focusedMonth.year == now.year && _focusedMonth.month == now.month);
 
     final weekHeaders = isSundayStart
         ? const ["日", "一", "二", "三", "四", "五", "六"]
@@ -1416,7 +2006,8 @@ class _SchedulePageState extends State<SchedulePage> {
                     color: Colors.transparent,
                     child: InkWell(
                       borderRadius: BorderRadius.circular(10),
-                      onTap: _showYearMonthPicker,
+                      onTap: () => _toggleYearView(),
+                      onLongPress: _showYearMonthPicker,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -1426,22 +2017,28 @@ class _SchedulePageState extends State<SchedulePage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              "${_focusedMonth.year}年${_focusedMonth.month}月",
+                              _isYearView
+                                  ? "${_focusedMonth.year}年"
+                                  : "${_focusedMonth.year}年${_focusedMonth.month}月",
                               style: const TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.bold,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
                                 fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
                             const SizedBox(width: 2),
-                            Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 19,
-                              color: (Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? Colors.white
-                                      : const Color(0xFF0F172A))
-                                  .withValues(alpha: 0.55),
+                            AnimatedRotation(
+                              turns: _isYearView ? 0.5 : 0.0,
+                              duration: const Duration(milliseconds: 240),
+                              curve: Curves.easeOutCubic,
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 20,
+                                color: (isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A))
+                                    .withValues(alpha: 0.58),
+                              ),
                             ),
                           ],
                         ),
@@ -1450,67 +2047,92 @@ class _SchedulePageState extends State<SchedulePage> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: "上一年",
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
-                icon: const Icon(
-                  Icons.keyboard_double_arrow_left_rounded,
-                  size: 18,
+              // 远离本月/今年时柔和浮现的「今」快捷回跳胶囊
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutBack,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: Tween<double>(begin: 0.72, end: 1.0).animate(anim),
+                  child: FadeTransition(opacity: anim, child: child),
                 ),
-                onPressed: _focusedMonth.year > 1970
-                    ? () {
-                        HapticFeedback.selectionClick();
-                        _changeMonth(-12);
-                      }
-                    : null,
+                child: !isViewingToday
+                    ? Padding(
+                        key: const ValueKey<String>("today_pill"),
+                        padding: const EdgeInsets.only(right: 6),
+                        child: SpringPressWrapper(
+                          pressedScale: 0.90,
+                          onTap: _goToday,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _themeBlue,
+                              borderRadius: BorderRadius.circular(999),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: _themeBlue.withValues(alpha: 0.30),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: const Text(
+                              "今",
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(key: ValueKey<String>("no_today")),
               ),
-              IconButton(
-                tooltip: "上个月",
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
-                icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                onPressed: () => _changeMonth(-1),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: const Size(38, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              // 极简「年」全景入口按钮（点击弹出全屏 120fps 缩放年视图）
+              SpringPressWrapper(
+                pressedScale: 0.92,
+                onTap: () => _toggleYearView(toYear: true),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                        .withValues(alpha: isDark ? 0.08 : 0.06),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_view_month_rounded,
+                        size: 14,
+                        color: _themeBlue,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        "年视图",
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.86)
+                              : const Color(0xFF0F172A).withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                onPressed: () => _selectDay(DateTime.now()),
-                child: const Text("今天",
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-              ),
-              IconButton(
-                tooltip: "下个月",
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
-                icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                onPressed: () => _changeMonth(1),
-              ),
-              IconButton(
-                tooltip: "下一年",
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
-                icon: const Icon(
-                  Icons.keyboard_double_arrow_right_rounded,
-                  size: 18,
-                ),
-                onPressed: _focusedMonth.year < 2100
-                    ? () {
-                        HapticFeedback.selectionClick();
-                        _changeMonth(12);
-                      }
-                    : null,
               ),
             ],
           ),
           const SizedBox(height: 6),
+          // 月视图：原生 PageView 1:1 跟手左右滑动切月
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Row(
@@ -1533,150 +2155,38 @@ class _SchedulePageState extends State<SchedulePage> {
               ],
             ),
           ),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: Offset(0.06 * _monthDirection, 0),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: LayoutBuilder(
-              key: ValueKey(
-                  "grid-${_focusedMonth.year}-${_focusedMonth.month}-$scope-$isSundayStart"),
-              builder: (context, constraints) {
-                final cellWidth = constraints.maxWidth / 7.0;
-                final cellHeight = cellWidth / 1.05;
-                return SizedBox(
-                  height: cellHeight * 6.0,
-                  child: Stack(
-                    children: [
-                      if (selCol != null && selRow != null)
-                        AnimatedPositioned(
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                          left: selCol * cellWidth + 2,
-                          top: selRow * cellHeight + 2,
-                          width: cellWidth - 4,
-                          height: cellHeight - 4,
-                          child: IgnorePointer(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: _themeBlue.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(10),
-                                border:
-                                Border.all(color: _themeBlue, width: 1.4),
-                              ),
-                            ),
-                          ),
-                        ),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 7,
-                          childAspectRatio: 1.05,
-                        ),
-                        itemCount: 42,
-                        itemBuilder: (ctx, idx) {
-                          final d = gridStart.add(Duration(days: idx));
-                          final dStr = _fmtDate(d);
-                          final inMonth = d.month == _focusedMonth.month;
-                          final isSel = dStr == selStr;
-                          final isToday = dStr == todayStr;
-
-                          final dayEvents = _eventsForDay(d);
-                          final hasMine =
-                          dayEvents.any((e) => e["_is_partner"] != true);
-                          final hasPartnerEv =
-                          dayEvents.any((e) => e["_is_partner"] == true);
-                          final hasAny = hasMine || hasPartnerEv;
-                          final isBoth = hasMine && hasPartnerEv;
-
-                          return SpringPressWrapper(
-                            pressedScale: 0.88,
-                            onTap: () => _selectDay(d),
-                            child: Container(
-                              margin: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: (!isSel && isToday)
-                                    ? _themeBlue.withValues(alpha: 0.08)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
-                                border: (!isSel && isToday)
-                                    ? Border.all(
-                                  color:
-                                  _themeBlue.withValues(alpha: 0.42),
-                                  width: 1,
-                                )
-                                    : null,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    "${d.day}",
-                                    style: TextStyle(
-                                      fontWeight: (isSel || isToday)
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                      color: isSel
-                                          ? _themeBlue
-                                          : (inMonth
-                                          ? (isToday ? _themeBlue : null)
-                                          : Colors.grey),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  SizedBox(
-                                    height: 6.5,
-                                    child: Center(
-                                      child: AnimatedScale(
-                                        scale: hasAny ? 1.0 : 0.0,
-                                        duration:
-                                        const Duration(milliseconds: 200),
-                                        child: Container(
-                                          width: isBoth ? 6.5 : 5.5,
-                                          height: isBoth ? 6.5 : 5.5,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: isBoth
-                                                ? null
-                                                : (hasMine
-                                                ? _myScheduleColor
-                                                : _partnerScheduleColor),
-                                            gradient: isBoth
-                                                ? const LinearGradient(
-                                              begin: Alignment.centerLeft,
-                                              end: Alignment.centerRight,
-                                              stops: [0.5, 0.5],
-                                              colors: [
-                                                _myScheduleColor,
-                                                _partnerScheduleColor,
-                                              ],
-                                            )
-                                                : null,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth = constraints.maxWidth / 7.0;
+              final cellHeight = cellWidth / 1.05;
+              return SizedBox(
+                height: cellHeight * 6.0,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _isPinching,
+                  builder: (_, pinching, __) => PageView.builder(
+                    controller: _monthPageCtrl,
+                    physics: pinching
+                        ? const NeverScrollableScrollPhysics()
+                        : const BouncingScrollPhysics(),
+                    itemCount: _totalMonths,
+                    onPageChanged: (page) {
+                      final nextMonth = _pageToMonth(page);
+                      if (nextMonth != _focusedMonth) {
+                        setState(() => _focusedMonth = nextMonth);
+                      }
+                    },
+                    itemBuilder: (_, page) => _buildMonthGridPage(
+                      month: _pageToMonth(page),
+                      isSundayStart: isSundayStart,
+                      todayStr: todayStr,
+                      selStr: selStr,
+                      cellWidth: cellWidth,
+                      cellHeight: cellHeight,
+                    ),
                   ),
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
           if (hasPartner) ...[
             const SizedBox(height: 6),
@@ -1685,7 +2195,10 @@ class _SchedulePageState extends State<SchedulePage> {
               children: [
                 _buildRoleLegendItem(_myScheduleColor, "$_myName的日程"),
                 const SizedBox(width: 12),
-                _buildRoleLegendItem(_partnerScheduleColor, "$_partnerName的日程"),
+                _buildRoleLegendItem(
+                  _partnerScheduleColor,
+                  "$_partnerName的日程",
+                ),
                 const SizedBox(width: 12),
                 _buildRoleLegendItem(
                   _myScheduleColor,
@@ -1717,27 +2230,13 @@ class _SchedulePageState extends State<SchedulePage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: Offset(0, 0.16 * _dayDirection),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: Align(
-              key: ValueKey("$dayKey-${dayEvents.length}"),
-              alignment: Alignment.centerLeft,
-              child: Text(
-                _formatSelectedDayHeader(dayEvents.length),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _formatSelectedDayHeader(dayEvents.length),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
               ),
             ),
           ),
@@ -1950,73 +2449,715 @@ class _SchedulePageState extends State<SchedulePage> {
       Listenable.merge([widget.settings, AuthSpaceService.instance]),
       builder: (context, _) {
         final hasPartner = AuthSpaceService.instance.hasPartner;
-        final screenWidth = MediaQuery.sizeOf(context).width;
+        final screenSize = MediaQuery.sizeOf(context);
+        final screenWidth = screenSize.width;
+        final screenHeight = screenSize.height;
         final isWide = screenWidth >= 640 ||
             MediaQuery.orientationOf(context) == Orientation.landscape;
         final bottomInset = MediaQuery.paddingOf(context).bottom + 112;
 
-        final scopeBar = _buildScopeSwitcher();
-        final calendarCard =
-        StaggeredEntrance(index: 1, child: _buildCalendarCard());
-        final detailCard =
-        StaggeredEntrance(index: 2, child: _buildDetailCard());
+        final scopeBar = AnimatedBuilder(
+          animation: _yearMorphCtrl,
+          builder: (_, child) {
+            final t = _yearMorphCtrl.value;
+            final slideT =
+                Curves.easeInOutCubic.transform((t / 0.62).clamp(0.0, 1.0));
+            final fade = 1.0 -
+                Curves.easeOutQuad.transform((t / 0.56).clamp(0.0, 1.0));
+            return Opacity(
+              opacity: fade.clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset(0, -40.0 * slideT),
+                child: child,
+              ),
+            );
+          },
+          child: RepaintBoundary(child: _buildScopeSwitcher()),
+        );
 
-        return Stack(
-          children: [
-            NotificationListener<ScrollNotification>(
-              onNotification: _onScrollNotification,
-              child: isWide
-                  ? SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (hasPartner) ...[
-                      scopeBar,
-                      const SizedBox(height: 12),
-                    ],
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 3, child: calendarCard),
-                        const SizedBox(width: 14),
-                        Expanded(flex: 2, child: detailCard),
-                      ],
-                    ),
-                  ],
+        // 复刻参考视频：月历网格本身往目标月份在 3×4 年视图中的方位缩放（1.0 <-> 0.44x）并位移落位
+        final calendarCard = AnimatedBuilder(
+          animation: _yearMorphCtrl,
+          builder: (_, child) {
+            final t = _yearMorphCtrl.value;
+            final moveT =
+                Curves.easeInOutCubic.transform((t / 0.72).clamp(0.0, 1.0));
+            final fade = 1.0 -
+                Curves.easeOutQuad.transform((t / 0.62).clamp(0.0, 1.0));
+            final col = (_morphAnchorMonth - 1) % 3;
+            final row = (_morphAnchorMonth - 1) ~/ 3;
+            final dx = (col - 1) * (screenWidth * 0.30);
+            final dy = (-0.12 + row * 0.19) * screenHeight;
+            final scale = 1.0 - 0.56 * moveT;
+            return Opacity(
+              opacity: fade.clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset(dx * moveT, dy * moveT),
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.center,
+                  child: child,
                 ),
-              )
-                  : ListView(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset),
-                children: [
-                  if (hasPartner) ...[
-                    scopeBar,
-                    const SizedBox(height: 12),
-                  ],
-                  calendarCard,
-                  const SizedBox(height: 12),
-                  detailCard,
-                ],
               ),
-            ),
-            // 右下角新建悬浮按钮（避开底部毛玻璃导航栏）
-            Positioned(
-              right: 20,
-              bottom: MediaQuery.paddingOf(context).bottom + 92,
-              child: FloatingActionButton(
-                heroTag: "schedule_add_fab",
-                backgroundColor: _themeBlue,
-                foregroundColor: Colors.white,
-                elevation: 4,
-                shape: const CircleBorder(),
-                onPressed: () => _openEditor(),
-                child: const Icon(Icons.add_rounded, size: 28),
+            );
+          },
+          child: RepaintBoundary(
+            child: StaggeredEntrance(index: 1, child: _buildCalendarCard()),
+          ),
+        );
+
+        // 复刻参考视频：下方日程详情卡片向下滑退淡出 / 从下方上浮渐显
+        final detailCard = AnimatedBuilder(
+          animation: _yearMorphCtrl,
+          builder: (_, child) {
+            final t = _yearMorphCtrl.value;
+            final slideT =
+                Curves.easeInOutCubic.transform((t / 0.68).clamp(0.0, 1.0));
+            return Opacity(
+              opacity: (1.0 - slideT).clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset(0, 52.0 * slideT),
+                child: child,
               ),
-            ),
-          ],
+            );
+          },
+          child: RepaintBoundary(
+            child: StaggeredEntrance(index: 2, child: _buildDetailCard()),
+          ),
+        );
+
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handlePinchPointerDown,
+          onPointerMove: _handlePinchPointerMove,
+          onPointerUp: _handlePinchPointerEnd,
+          onPointerCancel: _handlePinchPointerEnd,
+          child: Stack(
+            children: [
+              NotificationListener<ScrollNotification>(
+                onNotification: _onScrollNotification,
+                child: isWide
+                    ? SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (hasPartner) ...[
+                              scopeBar,
+                              const SizedBox(height: 12),
+                            ],
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 3, child: calendarCard),
+                                const SizedBox(width: 14),
+                                Expanded(flex: 2, child: detailCard),
+                              ],
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView(
+                        padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset),
+                        children: [
+                          if (hasPartner) ...[
+                            scopeBar,
+                            const SizedBox(height: 12),
+                          ],
+                          calendarCard,
+                          const SizedBox(height: 12),
+                          detailCard,
+                        ],
+                      ),
+              ),
+              // 右下角新建悬浮按钮（避开底部毛玻璃导航栏）
+              Positioned(
+                right: 20,
+                bottom: MediaQuery.paddingOf(context).bottom + 92,
+                child: AnimatedBuilder(
+                  animation: _yearMorphCtrl,
+                  builder: (_, child) {
+                    final t = _yearMorphCtrl.value;
+                    final fade = 1.0 -
+                        Curves.easeOutQuad
+                            .transform((t / 0.56).clamp(0.0, 1.0));
+                    return Opacity(
+                      opacity: fade.clamp(0.0, 1.0),
+                      child: Transform.translate(
+                        offset: Offset(0, 28.0 * (1.0 - fade)),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: RepaintBoundary(
+                    child: FloatingActionButton(
+                      heroTag: "schedule_add_fab",
+                      backgroundColor: _themeBlue,
+                      foregroundColor: Colors.white,
+                      elevation: 4,
+                      shape: const CircleBorder(),
+                      onPressed: () => _openEditor(),
+                      child: const Icon(Icons.add_rounded, size: 28),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
+}
+
+/// 路由动画进度与底层 _yearMorphCtrl 帧级同步桥接器
+class _YearMorphRouteSync extends StatefulWidget {
+  final Animation<double> animation;
+  final double startMorph;
+  final ValueChanged<double> onProgress;
+  final Widget child;
+
+  const _YearMorphRouteSync({
+    required this.animation,
+    required this.startMorph,
+    required this.onProgress,
+    required this.child,
+  });
+
+  @override
+  State<_YearMorphRouteSync> createState() => _YearMorphRouteSyncState();
+}
+
+class _YearMorphRouteSyncState extends State<_YearMorphRouteSync> {
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addListener(_sync);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sync();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _YearMorphRouteSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeListener(_sync);
+      widget.animation.addListener(_sync);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeListener(_sync);
+    super.dispose();
+  }
+
+  void _sync() {
+    final a = widget.animation;
+    final bool reversing = a.status == AnimationStatus.reverse ||
+        a.status == AnimationStatus.dismissed;
+    final double v = reversing
+        ? a.value
+        : (widget.startMorph + (1.0 - widget.startMorph) * a.value);
+    widget.onProgress(v.clamp(0.0, 1.0));
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 全屏 120fps 年视图页（仿 HyperOS 日历：大字号年份 + 疏朗 3×4 全年画布绘制 + 左右滑动切年 + 浮现「今」按钮）
+class _FullScreenYearViewPage extends StatefulWidget {
+  final int initialYear;
+  final int selectedMonth;
+  final int minYear;
+  final int maxYear;
+  final bool isSundayStart;
+  final bool isDark;
+  final Color themeBlue;
+  final ValueListenable<double> morphProgress;
+  final int Function() anchorMonthGetter;
+  final void Function(int year, int month) onPickMonth;
+
+  const _FullScreenYearViewPage({
+    required this.initialYear,
+    required this.selectedMonth,
+    required this.minYear,
+    required this.maxYear,
+    required this.isSundayStart,
+    required this.isDark,
+    required this.themeBlue,
+    required this.morphProgress,
+    required this.anchorMonthGetter,
+    required this.onPickMonth,
+  });
+
+  @override
+  State<_FullScreenYearViewPage> createState() =>
+      _FullScreenYearViewPageState();
+}
+
+class _FullScreenYearViewPageState extends State<_FullScreenYearViewPage> {
+  late final PageController _pageCtrl;
+  late int _currentYear;
+  bool _picked = false;
+  final Map<int, Offset> _monthTapDownPos = {};
+  final GlobalKey _yearGridKey = GlobalKey();
+
+  int get _yearCount => widget.maxYear - widget.minYear + 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentYear = widget.initialYear.clamp(widget.minYear, widget.maxYear);
+    _pageCtrl = PageController(initialPage: _currentYear - widget.minYear);
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleYearGridTapUp(PointerUpEvent e) {
+    final down = _monthTapDownPos.remove(e.pointer);
+    if (down == null || _picked) return;
+    if ((e.position - down).distance >= 24.0) return;
+
+    final box =
+        _yearGridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+
+    const double padLeft = 18.0;
+    const double padTop = 6.0;
+    const double padRight = 18.0;
+    const double padBottom = 28.0;
+    const double colGap = 18.0;
+    const double rowGap = 20.0;
+
+    final origin = box.localToGlobal(Offset.zero);
+    final innerW = box.size.width - padLeft - padRight;
+    final innerH = box.size.height - padTop - padBottom;
+    if (innerW <= 0 || innerH <= 0) return;
+
+    final localX = e.position.dx - origin.dx - padLeft;
+    final localY = e.position.dy - origin.dy - padTop;
+    if (localX < -8 ||
+        localX > innerW + 8 ||
+        localY < -8 ||
+        localY > innerH + 8) {
+      return;
+    }
+
+    final cellW = (innerW - colGap * 2) / 3.0;
+    final cellH = (innerH - rowGap * 3) / 4.0;
+    final col = (localX / (cellW + colGap)).floor().clamp(0, 2);
+    final row = (localY / (cellH + rowGap)).floor().clamp(0, 3);
+    final month = row * 3 + col + 1;
+
+    final page = _pageCtrl.hasClients
+        ? (_pageCtrl.page?.round() ?? (_currentYear - widget.minYear))
+        : (_currentYear - widget.minYear);
+    final year = (widget.minYear + page).clamp(widget.minYear, widget.maxYear);
+
+    _picked = true;
+    widget.onPickMonth(year, month);
+  }
+
+  void _jumpToThisYear() {
+    final nowYear = DateTime.now().year.clamp(widget.minYear, widget.maxYear);
+    final targetPage = nowYear - widget.minYear;
+    final currentPage = _pageCtrl.page?.round() ?? targetPage;
+    if ((currentPage - targetPage).abs() <= 3) {
+      _pageCtrl.animateToPage(
+        targetPage,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _pageCtrl.jumpToPage(targetPage);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final now = DateTime.now();
+    final isThisYear = _currentYear == now.year;
+    final bgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          // 纯色背景遮罩：随统一进度 t 平滑遮盖/让出主界面顶栏与底部导航栏
+          Positioned.fill(
+            child: ValueListenableBuilder<double>(
+              valueListenable: widget.morphProgress,
+              builder: (_, t, __) {
+                final bgAlpha = Curves.easeInOutQuad
+                    .transform(((t - 0.12) / 0.56).clamp(0.0, 1.0));
+                return ColoredBox(
+                  color: bgColor.withValues(alpha: bgAlpha),
+                );
+              },
+            ),
+          ),
+          // 3×4 年视图整体以锚点月份为中心缩放（1.78x <-> 1.0x）与淡入淡出，与底层月历展开/收拢无缝镜像接力
+          SafeArea(
+            child: ValueListenableBuilder<double>(
+              valueListenable: widget.morphProgress,
+              builder: (_, t, child) {
+                final yT = Curves.easeOutCubic
+                    .transform(((t - 0.32) / 0.68).clamp(0.0, 1.0));
+                if (yT <= 0.001) return const SizedBox.shrink();
+                final anchor = _SchedulePageState._alignmentForMonth(
+                  widget.anchorMonthGetter(),
+                );
+                final scale = 1.78 - 0.78 * yT;
+                return Opacity(
+                  opacity: yT.clamp(0.0, 1.0),
+                  child: Transform.scale(
+                    scale: scale,
+                    alignment: anchor,
+                    child: child,
+                  ),
+                );
+              },
+              child: RepaintBoundary(
+                child: Stack(
+                  children: [
+                    Column(
+                      children: [
+                        // 顶部极简大号年份栏（对齐参考图，无多余装饰）
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
+                          child: Row(
+                            children: [
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 180),
+                                transitionBuilder: (child, anim) =>
+                                    FadeTransition(opacity: anim, child: child),
+                                child: Text(
+                                  "$_currentYear",
+                                  key: ValueKey<int>(_currentYear),
+                                  style: TextStyle(
+                                    fontSize: 34,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.8,
+                                    color: textColor,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              Material(
+                                color: (isDark ? Colors.white : textColor)
+                                    .withValues(alpha: isDark ? 0.08 : 0.05),
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () {
+                                    Navigator.of(context).pop();
+                                  },
+                                  child: SizedBox(
+                                    width: 36,
+                                    height: 36,
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      size: 20,
+                                      color: textColor.withValues(alpha: 0.72),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        // 全屏无边框 3×4 疏朗画布年视图（外层 Listener 绕过 PageView 惯性吞点击）
+                        Expanded(
+                          child: Listener(
+                            key: _yearGridKey,
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: (e) {
+                              _monthTapDownPos[e.pointer] = e.position;
+                            },
+                            onPointerCancel: (e) {
+                              _monthTapDownPos.remove(e.pointer);
+                            },
+                            onPointerUp: _handleYearGridTapUp,
+                            child: PageView.builder(
+                              controller: _pageCtrl,
+                              physics: const PageScrollPhysics(
+                                parent: ClampingScrollPhysics(),
+                              ),
+                              itemCount: _yearCount,
+                              onPageChanged: (page) {
+                                setState(
+                                    () => _currentYear = widget.minYear + page);
+                              },
+                              itemBuilder: (_, page) {
+                                final year = widget.minYear + page;
+                                return RepaintBoundary(
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(18, 6, 18, 28),
+                                    child: LayoutBuilder(
+                                      builder: (_, constraints) {
+                                        const double colGap = 18.0;
+                                        const double rowGap = 20.0;
+                                        final cellW =
+                                            (constraints.maxWidth - colGap * 2) /
+                                                3.0;
+                                        final cellH = (constraints.maxHeight -
+                                                rowGap * 3) /
+                                            4.0;
+                                        final aspect =
+                                            (cellW / cellH.clamp(90.0, 360.0));
+
+                                        return GridView.builder(
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
+                                          gridDelegate:
+                                              SliverGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: 3,
+                                            crossAxisSpacing: colGap,
+                                            mainAxisSpacing: rowGap,
+                                            childAspectRatio: aspect,
+                                          ),
+                                          itemCount: 12,
+                                          itemBuilder: (_, idx) {
+                                            final month = idx + 1;
+                                            final isCurrentMonth =
+                                                year == now.year &&
+                                                    month == now.month;
+                                            return CustomPaint(
+                                              painter: _MiniMonthPainter(
+                                                year: year,
+                                                month: month,
+                                                today: now,
+                                                isCurrentMonth: isCurrentMonth,
+                                                isSundayStart:
+                                                    widget.isSundayStart,
+                                                isDark: isDark,
+                                                accent: widget.themeBlue,
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // 底部居中的「今」悬浮回跳按钮
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 22,
+                      child: IgnorePointer(
+                        ignoring: isThisYear,
+                        child: Center(
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 220),
+                            opacity: isThisYear ? 0.0 : 1.0,
+                            child: AnimatedScale(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutBack,
+                              scale: isThisYear ? 0.72 : 1.0,
+                              child: GestureDetector(
+                                onTap: _jumpToThisYear,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: widget.themeBlue,
+                                    borderRadius: BorderRadius.circular(999),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: widget.themeBlue
+                                            .withValues(alpha: 0.36),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Text(
+                                    "今",
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单月份极速 CustomPainter（替代 42 个 Text Widget，确保年视图滑动锁满帧率、零溢出）
+class _MiniMonthPainter extends CustomPainter {
+  final int year;
+  final int month;
+  final DateTime today;
+  final bool isCurrentMonth;
+  final bool isSundayStart;
+  final bool isDark;
+  final Color accent;
+
+  _MiniMonthPainter({
+    required this.year,
+    required this.month,
+    required this.today,
+    required this.isCurrentMonth,
+    required this.isSundayStart,
+    required this.isDark,
+    required this.accent,
+  });
+
+  static final Map<String, TextPainter> _textCache = {};
+
+  static TextPainter _cachedPainter({
+    required String text,
+    required double fontSize,
+    required FontWeight fontWeight,
+    required Color color,
+    bool tabular = false,
+  }) {
+    final key =
+        '$text|$fontSize|${fontWeight.index}|${color.toARGB32()}|${tabular ? 1 : 0}';
+    final cached = _textCache[key];
+    if (cached != null) return cached;
+    if (_textCache.length > 512) {
+      _textCache.clear();
+    }
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+          color: color,
+          fontFeatures:
+              tabular ? const [FontFeature.tabularFigures()] : null,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _textCache[key] = tp;
+    return tp;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final weekendColor =
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
+    final weekColor = textColor.withValues(alpha: 0.72);
+    final dayColor = textColor.withValues(alpha: 0.86);
+
+    final monthPainter = _cachedPainter(
+      text: "$month月",
+      fontSize: 19,
+      fontWeight: FontWeight.w700,
+      color: isCurrentMonth ? accent : textColor,
+      tabular: true,
+    );
+    monthPainter.paint(canvas, const Offset(1, 0));
+
+    final weekTop = monthPainter.height + 9;
+    final colW = size.width / 7.0;
+    final weekLabels = isSundayStart
+        ? const ["日", "一", "二", "三", "四", "五", "六"]
+        : const ["一", "二", "三", "四", "五", "六", "日"];
+
+    for (int i = 0; i < 7; i++) {
+      final wp = _cachedPainter(
+        text: weekLabels[i],
+        fontSize: 9.2,
+        fontWeight: FontWeight.w500,
+        color: weekColor,
+      );
+      wp.paint(
+        canvas,
+        Offset(i * colW + (colW - wp.width) / 2, weekTop),
+      );
+    }
+
+    final gridTop = weekTop + 17.0;
+    final gridH = (size.height - gridTop).clamp(60.0, 260.0);
+    final rowH = gridH / 6.0;
+    final firstDay = DateTime(year, month, 1);
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final leading =
+        isSundayStart ? (firstDay.weekday % 7) : (firstDay.weekday - 1);
+    final dayFontSize = ((rowH * 0.56).clamp(9.0, 11.4) * 2).round() / 2.0;
+    final todayPaint = Paint()..color = accent;
+
+    for (int day = 1; day <= daysInMonth; day++) {
+      final idx = leading + day - 1;
+      final r = idx ~/ 7;
+      final c = idx % 7;
+      final cx = c * colW + colW / 2;
+      final cy = gridTop + r * rowH + rowH / 2;
+      final isToday = isCurrentMonth && day == today.day;
+      final isWeekend = weekLabels[c] == "六" || weekLabels[c] == "日";
+
+      if (isToday) {
+        final rect = Rect.fromCenter(
+          center: Offset(cx, cy),
+          width: (colW * 0.94).clamp(13.0, 18.0),
+          height: (rowH * 0.86).clamp(13.0, 18.0),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+          todayPaint,
+        );
+      }
+
+      final dp = _cachedPainter(
+        text: "$day",
+        fontSize: dayFontSize,
+        fontWeight: isToday ? FontWeight.w800 : FontWeight.w500,
+        color: isToday
+            ? Colors.white
+            : (isWeekend ? weekendColor : dayColor),
+        tabular: true,
+      );
+      dp.paint(canvas, Offset(cx - dp.width / 2, cy - dp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniMonthPainter old) =>
+      old.year != year ||
+      old.month != month ||
+      old.isSundayStart != isSundayStart ||
+      old.isDark != isDark ||
+      old.isCurrentMonth != isCurrentMonth;
 }

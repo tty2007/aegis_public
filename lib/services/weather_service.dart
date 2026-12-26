@@ -146,6 +146,8 @@ class WeatherSnapshot {
   final String cityName;
   final String gridKey;
   final String source; // "supabase_cache" | "qweather" | "open_meteo"
+  final String? sunrise;
+  final String? sunset;
   final DateTime fetchedAt;
 
   const WeatherSnapshot({
@@ -157,12 +159,107 @@ class WeatherSnapshot {
     this.cityName = "",
     required this.gridKey,
     required this.source,
+    this.sunrise,
+    this.sunset,
     required this.fetchedAt,
   });
 
+  /// 日出前后或日落前后 30 分钟内处于「黄金一小时」氛围时段
+  bool get isGoldenHour {
+    final now = DateTime.now();
+    bool near(String? iso) {
+      if (iso == null || iso.isEmpty) return false;
+      final t = DateTime.tryParse(iso);
+      if (t == null) return false;
+      return now.difference(t).inMinutes.abs() <= 30;
+    }
+
+    return near(sunrise) || near(sunset);
+  }
+
+  /// 是否属于需要关心提醒的天气（雷暴/雨/雪/大风/雾霾/严寒/酷热）
+  bool get isSevere {
+    if (kind == WeatherKind.lightRain ||
+        kind == WeatherKind.moderateRain ||
+        kind == WeatherKind.heavyRain ||
+        kind == WeatherKind.thunder ||
+        kind == WeatherKind.wind ||
+        kind == WeatherKind.fog ||
+        kind.isSnow) {
+      return true;
+    }
+    if (windSpeedKmh != null && windSpeedKmh! >= 28) return true;
+    if (temperatureC != null && (temperatureC! <= -10 || temperatureC! >= 34)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// 生成针对搭档当地天气的关怀提示文案（无需关怀时返回 null）
+  String? get partnerCareTip {
+    if (!isSevere) return null;
+    final cond = conditionText.isNotEmpty ? conditionText : kind.label;
+    final tempStr = temperatureC != null ? '${temperatureC!.round()}°C' : '';
+    if (kind == WeatherKind.thunder) {
+      return "ta 那边有雷阵雨（$cond），提醒注意安全、关好门窗";
+    }
+    if (kind.isSnow) {
+      return "ta 那边正在下雪（$cond），记得提醒保暖防滑";
+    }
+    if (kind == WeatherKind.lightRain ||
+        kind == WeatherKind.moderateRain ||
+        kind == WeatherKind.heavyRain) {
+      return "ta 那边有雨（$cond），记得提醒带伞";
+    }
+    if (kind == WeatherKind.wind || (windSpeedKmh != null && windSpeedKmh! >= 28)) {
+      return "ta 那边风比较大，提醒出门注意防风";
+    }
+    if (kind == WeatherKind.fog) {
+      return "ta 那边能见度较低（$cond），提醒出门注意安全";
+    }
+    if (temperatureC != null && temperatureC! >= 34) {
+      return "ta 那边很热（$tempStr），记得提醒防暑多喝水";
+    }
+    if (temperatureC != null && temperatureC! <= -10) {
+      return "ta 那边很冷（$tempStr），记得提醒添衣保暖";
+    }
+    return null;
+  }
+
+  /// 极简天气摘要（如 "哈尔滨 -20°C 晴夜"）
+  String get compactLabel {
+    final city = cityName.replaceAll(RegExp(r'市$'), '').trim();
+    final temp = temperatureC != null ? '${temperatureC!.round()}°C' : '';
+    final cond = conditionText.trim().isNotEmpty ? conditionText.trim() : kind.label;
+    return [
+      if (city.isNotEmpty) city,
+      if (temp.isNotEmpty) temp,
+      cond,
+    ].join(' ');
+  }
+
+  WeatherSnapshot copyWithCity(String nextCity) => WeatherSnapshot(
+        kind: kind,
+        temperatureC: temperatureC,
+        windSpeedKmh: windSpeedKmh,
+        isDay: isDay,
+        conditionText: conditionText,
+        cityName: nextCity,
+        gridKey: gridKey,
+        source: source,
+        sunrise: sunrise,
+        sunset: sunset,
+        fetchedAt: fetchedAt,
+      );
+
   bool isFresh({DateTime? now}) {
     final current = now ?? DateTime.now();
-    return current.difference(fetchedAt).inMinutes < kind.cacheTtlMinutes;
+    // 凌晨 00:00~06:00 自动放宽缓存有效期（最高 120 分钟），进一步节省免费额度
+    final baseTtl = kind.cacheTtlMinutes;
+    final ttl = (current.hour >= 0 && current.hour < 6)
+        ? (baseTtl * 2).clamp(baseTtl, 120)
+        : baseTtl;
+    return current.difference(fetchedAt).inMinutes < ttl;
   }
 
   Map<String, dynamic> toJson() => {
@@ -174,6 +271,8 @@ class WeatherSnapshot {
         "city": cityName,
         "grid_key": gridKey,
         "source": source,
+        if (sunrise != null) "sunrise": sunrise,
+        if (sunset != null) "sunset": sunset,
         "fetched_at": fetchedAt.toIso8601String(),
       };
 
@@ -189,6 +288,8 @@ class WeatherSnapshot {
       cityName: (json["city"] ?? "").toString(),
       gridKey: (json["grid_key"] ?? "").toString(),
       source: (json["source"] ?? "cache").toString(),
+      sunrise: json["sunrise"]?.toString(),
+      sunset: json["sunset"]?.toString(),
       fetchedAt: DateTime.tryParse((json["fetched_at"] ?? "").toString()) ??
           DateTime.fromMillisecondsSinceEpoch(0),
     );
@@ -382,11 +483,11 @@ class WeatherService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 将经纬度按 0.05°（约 5km）取整，用于共享缓存键与隐私保护
+  /// 将经纬度按 0.1°（约 10km）取整，用于共享缓存键与隐私保护（大幅提升同城命中率）
   static String toGridKey(double lat, double lon) {
-    final gLat = (lat * 20).round() / 20.0;
-    final gLon = (lon * 20).round() / 20.0;
-    return "${gLat.toStringAsFixed(2)},${gLon.toStringAsFixed(2)}";
+    final gLat = (lat * 10).round() / 10.0;
+    final gLon = (lon * 10).round() / 10.0;
+    return "${gLat.toStringAsFixed(1)},${gLon.toStringAsFixed(1)}";
   }
 
   /// 根据需要刷新天气（自动去重 + 动态 TTL 节流；force=true 时立即重新定位并拉取最新天气）
@@ -428,21 +529,40 @@ class WeatherService extends ChangeNotifier {
       final lon = geo.lon;
       final gridKey = toGridKey(lat, lon);
 
-      // 1. 尝试读取 Supabase 共享缓存（表未创建时静默跳过）
-      if (!force) {
-        final shared = await _tryFetchSupabaseCache(gridKey);
-        if (shared != null && shared.isFresh()) {
+      // 1. 读取 Supabase 共享缓存：
+      //    - 自动刷新：在动态 TTL 内直接复用（0 消耗）
+      //    - 手动刷新：3 分钟内同网格刚更新过则防连点直接复用，避免手快连点烧额度
+      final shared = await _tryFetchSupabaseCache(gridKey);
+      if (shared != null) {
+        final ageMins = DateTime.now().difference(shared.fetchedAt).inMinutes;
+        if ((!force && shared.isFresh()) || (force && ageMins < 3)) {
+          // 若命中缓存但城市名仍是英文，顺手并发补查一次中文名（不消耗天气接口额度）
+          final isZh = RegExp(r'[\u4e00-\u9fff]').hasMatch(shared.cityName);
+          if (!isZh) {
+            final zhCity = await _reverseCityLabel(lat, lon);
+            if (zhCity.isNotEmpty) {
+              final upgraded = shared.copyWithCity(zhCity);
+              await _saveSnapshot(upgraded);
+              unawaited(_tryUpsertSupabaseCache(upgraded));
+              return upgraded;
+            }
+          }
           await _saveSnapshot(shared);
           return shared;
         }
       }
 
-      // 2. 并行拉取「中文城市名反查」与「Open-Meteo 实时天气」，大幅缩短等待时间
+      // 2. 并行拉取「中文城市名反查」与「和风天气主力（失败自动回退 Open-Meteo）」
+      //    若 ipwho.is 返回了纯英文城市名（如 "Harbin"），仍并发调用中文逆地理拿到「哈尔滨」
       final netSw = Stopwatch()..start();
-      final cityFuture = geo.city.isNotEmpty
+      final hasZhCity =
+          geo.city.isNotEmpty && RegExp(r'[\u4e00-\u9fff]').hasMatch(geo.city);
+      final cityFuture = hasZhCity
           ? Future.value(geo.city)
-          : _reverseCityLabel(lat, lon);
-      final weatherFuture = _fetchOpenMeteo(
+          : _reverseCityLabel(lat, lon).then(
+              (zh) => zh.isNotEmpty ? zh : geo.city,
+            );
+      final weatherFuture = _fetchLiveWeatherWithFallback(
         lat: lat,
         lon: lon,
         cityName: geo.city,
@@ -459,18 +579,10 @@ class WeatherService extends ChangeNotifier {
       final rawLive = results[1] as WeatherSnapshot?;
 
       if (rawLive != null) {
-        final live = (resolvedCity.isNotEmpty && rawLive.cityName.isEmpty)
-            ? WeatherSnapshot(
-                kind: rawLive.kind,
-                temperatureC: rawLive.temperatureC,
-                windSpeedKmh: rawLive.windSpeedKmh,
-                isDay: rawLive.isDay,
-                conditionText: rawLive.conditionText,
-                cityName: resolvedCity,
-                gridKey: rawLive.gridKey,
-                source: rawLive.source,
-                fetchedAt: rawLive.fetchedAt,
-              )
+        final useResolvedCity =
+            resolvedCity.isNotEmpty && resolvedCity != rawLive.cityName;
+        final live = useResolvedCity
+            ? rawLive.copyWithCity(resolvedCity)
             : rawLive;
         await _saveSnapshot(live);
         unawaited(_tryUpsertSupabaseCache(live));
@@ -533,7 +645,7 @@ class WeatherService extends ChangeNotifier {
           pos ??= await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
               accuracy: LocationAccuracy.low,
-              timeLimit: Duration(seconds: 2),
+              timeLimit: Duration(milliseconds: 1000),
             ),
           );
           final point = _GeoPoint(
@@ -555,10 +667,11 @@ class WeatherService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    // 3. 兜底：若用户未授予定位权限或无定位服务，降级为粗略 IP 定位
+    // 3. 兜底：若用户未授予定位权限或无定位服务，降级为粗略 IP 定位（限制超时避免久等）
     try {
       final resp = await _dio.get<Map<String, dynamic>>(
         "https://ipwho.is/",
+        options: Options(receiveTimeout: const Duration(milliseconds: 2500)),
       );
       final data = resp.data;
       if (data != null && data["success"] == true) {
@@ -681,6 +794,127 @@ class WeatherService extends ChangeNotifier {
         ),
       );
     } catch (_) {}
+  }
+
+  /// 优先走 Supabase Edge Function 代理的和风天气（Ed25519 JWT 服务端签名），失败自动回退 Open-Meteo
+  Future<WeatherSnapshot?> _fetchLiveWeatherWithFallback({
+    required double lat,
+    required double lon,
+    required String cityName,
+    required String gridKey,
+  }) async {
+    final qweather = await _fetchQWeatherViaEdge(
+      lat: lat,
+      lon: lon,
+      cityName: cityName,
+      gridKey: gridKey,
+    );
+    if (qweather != null) return qweather;
+    return _fetchOpenMeteo(
+      lat: lat,
+      lon: lon,
+      cityName: cityName,
+      gridKey: gridKey,
+    );
+  }
+
+  Future<WeatherSnapshot?> _fetchQWeatherViaEdge({
+    required double lat,
+    required double lon,
+    required String cityName,
+    required String gridKey,
+  }) async {
+    final url = AppConstants.supabaseUrl;
+    final key = AppConstants.supabaseAnonKey;
+    if (url.isEmpty || key.isEmpty) return null;
+
+    try {
+      final resp = await _dio.post<Map<String, dynamic>>(
+        "$url/functions/v1/qweather-proxy",
+        data: {
+          "lat": lat,
+          "lon": lon,
+        },
+        options: Options(
+          headers: {
+            "apikey": key,
+            "Authorization": "Bearer $key",
+          },
+          receiveTimeout: const Duration(milliseconds: 3500),
+          sendTimeout: const Duration(seconds: 3),
+        ),
+      );
+      final data = resp.data;
+      if (data == null || data["ok"] != true) return null;
+
+      final icon = (data["icon"] ?? "").toString().trim();
+      final text = (data["text"] ?? "").toString().trim();
+      final isDay = data["is_day"] != false;
+      final temp = (data["temp_c"] as num?)?.toDouble();
+      final wind = (data["wind_kmh"] as num?)?.toDouble() ?? 0.0;
+
+      final sunrise = data["sunrise"]?.toString();
+      final sunset = data["sunset"]?.toString();
+
+      final kind = _mapQWeatherIcon(
+        icon: icon,
+        isDay: isDay,
+        windSpeedKmh: wind,
+      );
+      return WeatherSnapshot(
+        kind: kind,
+        temperatureC: temp,
+        windSpeedKmh: wind,
+        isDay: isDay,
+        conditionText: text.isNotEmpty ? text : kind.label,
+        cityName: cityName,
+        gridKey: gridKey,
+        source: "qweather",
+        sunrise: sunrise,
+        sunset: sunset,
+        fetchedAt: DateTime.now(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  WeatherKind _mapQWeatherIcon({
+    required String icon,
+    required bool isDay,
+    required double windSpeedKmh,
+  }) {
+    final code = int.tryParse(icon) ?? 100;
+    // 雷暴
+    if (code == 302 || code == 303 || code == 304) return WeatherKind.thunder;
+    // 降雪
+    if (code == 400 || code == 407 || code == 408 || code == 457) {
+      return WeatherKind.lightSnow;
+    }
+    if (code == 401 || code == 404 || code == 405 || code == 406 || code == 409) {
+      return WeatherKind.moderateSnow;
+    }
+    if (code >= 402 && code <= 499) return WeatherKind.heavySnow;
+    // 降雨
+    if (code == 300 || code == 305 || code == 309 || code == 314 || code == 350) {
+      return WeatherKind.lightRain;
+    }
+    if (code == 301 || code == 306 || code == 313 || code == 315 || code == 351 || code == 399) {
+      return WeatherKind.moderateRain;
+    }
+    if (code >= 307 && code <= 399) return WeatherKind.heavyRain;
+    // 雾 / 霾 / 沙尘
+    if (code >= 500 && code <= 515) return WeatherKind.fog;
+    // 大风判定
+    if (windSpeedKmh >= 30) return WeatherKind.wind;
+    // 阴 / 多云
+    if (code == 104) return WeatherKind.overcast;
+    if (code == 101 || code == 102 || code == 103 || code == 151 || code == 152 || code == 153) {
+      return WeatherKind.cloudy;
+    }
+    // 晴朗 / 星空夜
+    if (code == 150) return WeatherKind.clearNight;
+    return isDay ? WeatherKind.clearDay : WeatherKind.clearNight;
   }
 
   Future<WeatherSnapshot?> _fetchOpenMeteo({
