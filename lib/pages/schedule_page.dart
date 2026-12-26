@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
 import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
 import '../widgets/fluent_motion.dart';
+import '../widgets/aegis_bubble_dropdown.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import 'schedule_editor_page.dart';
@@ -362,6 +364,242 @@ class _SchedulePageState extends State<SchedulePage> {
         _focusedMonth = targetMonth;
       }
     });
+  }
+
+  void _jumpToYearMonth(int year, int month) {
+    final target = DateTime(year, month);
+    if (target == _focusedMonth) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _monthDirection = target.isBefore(_focusedMonth) ? -1 : 1;
+      _focusedMonth = target;
+    });
+  }
+
+  Future<void> _showYearMonthPicker() async {
+    HapticFeedback.selectionClick();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final now = DateTime.now();
+    const int minYear = 1970;
+    const int maxYear = 2100;
+    const int yearCount = maxYear - minYear + 1;
+    const double itemExtent = 38.0;
+    const double wheelHeight = 190.0;
+
+    int tempYear = _focusedMonth.year.clamp(minYear, maxYear);
+    int tempMonth = _focusedMonth.month;
+
+    final yearCtrl = FixedExtentScrollController(
+      initialItem: tempYear - minYear,
+    );
+    final monthCtrl = FixedExtentScrollController(
+      initialItem: tempMonth - 1,
+    );
+
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+          Widget buildWheelFade(Widget child) => ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Colors.white,
+                    Colors.white,
+                    Colors.transparent,
+                  ],
+                  stops: [0.0, 0.25, 0.75, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: child,
+              );
+
+          return AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF151F32) : Colors.white,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+            title: Text(
+              "选择年份与月份",
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: textColor,
+              ),
+            ),
+            contentPadding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+            content: SizedBox(
+              width: 268,
+              height: wheelHeight,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // 统一居中选中高亮条
+                  IgnorePointer(
+                    child: Container(
+                      height: itemExtent,
+                      decoration: BoxDecoration(
+                        color: _themeBlue.withValues(
+                          alpha: isDark ? 0.16 : 0.09,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _themeBlue.withValues(
+                            alpha: isDark ? 0.36 : 0.24,
+                          ),
+                          width: 0.9,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      // 年份滚轮（支持快速大幅甩动跳转）
+                      Expanded(
+                        flex: 3,
+                        child: buildWheelFade(
+                          ListWheelScrollView.useDelegate(
+                            controller: yearCtrl,
+                            itemExtent: itemExtent,
+                            perspective: 0.004,
+                            diameterRatio: 1.5,
+                            physics: const FixedExtentScrollPhysics(
+                              parent: BouncingScrollPhysics(),
+                            ),
+                            onSelectedItemChanged: (idx) {
+                              HapticFeedback.selectionClick();
+                              setDialogState(() => tempYear = minYear + idx);
+                            },
+                            childDelegate: ListWheelChildBuilderDelegate(
+                              childCount: yearCount,
+                              builder: (_, idx) {
+                                final y = minYear + idx;
+                                final selected = y == tempYear;
+                                return Center(
+                                  child: Text(
+                                    "$y 年",
+                                    style: TextStyle(
+                                      fontSize: selected ? 18 : 14.5,
+                                      fontWeight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color: selected
+                                          ? textColor
+                                          : textColor.withValues(alpha: 0.42),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 月份滚轮
+                      Expanded(
+                        flex: 2,
+                        child: buildWheelFade(
+                          ListWheelScrollView.useDelegate(
+                            controller: monthCtrl,
+                            itemExtent: itemExtent,
+                            perspective: 0.004,
+                            diameterRatio: 1.5,
+                            physics: const FixedExtentScrollPhysics(
+                              parent: BouncingScrollPhysics(),
+                            ),
+                            onSelectedItemChanged: (idx) {
+                              HapticFeedback.selectionClick();
+                              setDialogState(() => tempMonth = idx + 1);
+                            },
+                            childDelegate: ListWheelChildBuilderDelegate(
+                              childCount: 12,
+                              builder: (_, idx) {
+                                final m = idx + 1;
+                                final selected = m == tempMonth;
+                                return Center(
+                                  child: Text(
+                                    "$m 月",
+                                    style: TextStyle(
+                                      fontSize: selected ? 18 : 14.5,
+                                      fontWeight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color: selected
+                                          ? textColor
+                                          : textColor.withValues(alpha: 0.42),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actionsPadding: const EdgeInsets.fromLTRB(12, 0, 14, 12),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  yearCtrl.animateToItem(
+                    (now.year - minYear).clamp(0, yearCount - 1),
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                  );
+                  monthCtrl.animateToItem(
+                    now.month - 1,
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                  );
+                  setDialogState(() {
+                    tempYear = now.year;
+                    tempMonth = now.month;
+                  });
+                },
+                child: const Text("回到本月"),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text("取消"),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  DateTime(tempYear, tempMonth),
+                ),
+                child: const Text("确定"),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    yearCtrl.dispose();
+    monthCtrl.dispose();
+
+    if (picked != null && mounted) {
+      _jumpToYearMonth(picked.year, picked.month);
+    }
   }
 
   void _changeMonth(int delta) {
@@ -1076,39 +1314,27 @@ class _SchedulePageState extends State<SchedulePage> {
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
               ),
               const SizedBox(width: 4),
-              Container(
+              AegisBubbleDropdown<String>(
+                value: _viewScope,
                 height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: _themeBlue.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                      color: _themeBlue.withValues(alpha: 0.48), width: 1),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _viewScope,
-                    isDense: true,
-                    borderRadius: BorderRadius.circular(10),
-                    icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                        size: 18, color: _themeBlue),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _themeBlue,
+                menuWidth: 148,
+                accentColor: _themeBlue,
+                textColor: _themeBlue,
+                backgroundColor: _themeBlue.withValues(alpha: 0.12),
+                borderColor: _themeBlue.withValues(alpha: 0.48),
+                icon: Icons.keyboard_arrow_down_rounded,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                items: [
+                  for (final (key, label) in scopeOptions)
+                    DropdownMenuItem<String>(
+                      value: key,
+                      child: Text(label),
                     ),
-                    items: [
-                      for (final (key, label) in scopeOptions)
-                        DropdownMenuItem<String>(
-                          value: key,
-                          child: Text(label),
-                        ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _viewScope = v);
-                    },
-                  ),
-                ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _viewScope = v);
+                },
               ),
             ],
           ),
@@ -1184,22 +1410,74 @@ class _SchedulePageState extends State<SchedulePage> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  "${_focusedMonth.year}年${_focusedMonth.month}月",
-                  style: const TextStyle(
-                      fontSize: 16.5, fontWeight: FontWeight.bold),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _showYearMonthPicker,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              "${_focusedMonth.year}年${_focusedMonth.month}月",
+                              style: const TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.bold,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 19,
+                              color: (Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A))
+                                  .withValues(alpha: 0.55),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
+              ),
+              IconButton(
+                tooltip: "上一年",
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                icon: const Icon(
+                  Icons.keyboard_double_arrow_left_rounded,
+                  size: 18,
+                ),
+                onPressed: _focusedMonth.year > 1970
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        _changeMonth(-12);
+                      }
+                    : null,
               ),
               IconButton(
                 tooltip: "上个月",
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                icon: const Icon(Icons.chevron_left_rounded, size: 20),
                 onPressed: () => _changeMonth(-1),
               ),
               TextButton(
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(40, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(38, 32),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: () => _selectDay(DateTime.now()),
@@ -1209,8 +1487,26 @@ class _SchedulePageState extends State<SchedulePage> {
               IconButton(
                 tooltip: "下个月",
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.chevron_right_rounded, size: 22),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                icon: const Icon(Icons.chevron_right_rounded, size: 20),
                 onPressed: () => _changeMonth(1),
+              ),
+              IconButton(
+                tooltip: "下一年",
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                icon: const Icon(
+                  Icons.keyboard_double_arrow_right_rounded,
+                  size: 18,
+                ),
+                onPressed: _focusedMonth.year < 2100
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        _changeMonth(12);
+                      }
+                    : null,
               ),
             ],
           ),

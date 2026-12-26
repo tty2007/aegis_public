@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import '../core/app_settings.dart';
 import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
+import '../widgets/aegis_bubble_dropdown.dart';
 import '../widgets/christmas_decor.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/vivid_progress_ring.dart';
@@ -381,8 +383,15 @@ class _TodoPageState extends State<TodoPage>
   final Set<int> _inFlightToggleIds = {};
   final Set<int> _deletingIds = {};
   final Set<int> _optimisticDeleted = {};
+  final Set<int> _restoringIds = {};
   final Set<int> _autoCleanedIds = {};
   final List<TodoItem> _optimisticAdded = [];
+  // 待撤销的删除任务（延迟 4.5 秒提交云端，期间点「撤销」可瞬间零延迟恢复）
+  OverlayEntry? _undoOverlayEntry;
+  Timer? _pendingDeleteTimer;
+  int? _pendingDeleteId;
+  int? _pendingDeleteTargetId;
+  int? _pendingDeleteOrderIndex;
   // 保持临时条目与云端真实 ID 的组件 Key 一致，消除保存后二次入场闪烁
   final Map<int, String> _realIdToStableKey = {};
   int _tempIdSeed = -1;
@@ -396,6 +405,7 @@ class _TodoPageState extends State<TodoPage>
 
   @override
   void dispose() {
+    _flushPendingDelete();
     _modeCtrl.dispose();
     _entranceGuardTimer?.cancel();
     _snapBackTimer?.cancel();
@@ -935,6 +945,90 @@ class _TodoPageState extends State<TodoPage>
     }
   }
 
+  void _dismissUndoBar() {
+    _undoOverlayEntry?.remove();
+    _undoOverlayEntry = null;
+  }
+
+  void _flushPendingDelete() {
+    _pendingDeleteTimer?.cancel();
+    _pendingDeleteTimer = null;
+    final targetId = _pendingDeleteTargetId;
+    final localId = _pendingDeleteId;
+    _pendingDeleteId = null;
+    _pendingDeleteTargetId = null;
+    _pendingDeleteOrderIndex = null;
+    _dismissUndoBar();
+    if (targetId == null) return;
+    unawaited(
+      widget.cloud.deleteTodo(targetId).then((_) {
+        if (mounted) unawaited(widget.onRefresh());
+      }).catchError((_) {
+        if (!mounted || localId == null) return;
+        setState(() {
+          _deletingIds.remove(localId);
+          _optimisticDeleted.remove(localId);
+        });
+        _syncDesktopWidget();
+        showGoldenToast(context, "删除失败", "网络波动，该条待办已恢复");
+      }),
+    );
+  }
+
+  void _undoPendingDelete() {
+    final localId = _pendingDeleteId;
+    final orderIndex = _pendingDeleteOrderIndex;
+    if (localId == null) return;
+    _pendingDeleteTimer?.cancel();
+    _pendingDeleteTimer = null;
+    _pendingDeleteId = null;
+    _pendingDeleteTargetId = null;
+    _pendingDeleteOrderIndex = null;
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    setState(() {
+      _deletingIds.remove(localId);
+      _optimisticDeleted.remove(localId);
+      _restoringIds.add(localId);
+      if (orderIndex != null && !_customOrderIds.contains(localId)) {
+        final safeIdx = orderIndex.clamp(0, _customOrderIds.length);
+        _customOrderIds.insert(safeIdx, localId);
+      }
+    });
+    Timer(const Duration(milliseconds: 460), () {
+      if (!mounted) return;
+      if (_restoringIds.remove(localId)) {
+        setState(() {});
+      }
+    });
+    _syncDesktopWidget();
+    unawaited(_saveCustomOrder());
+  }
+
+  void _showUndoDeleteBar(String title) {
+    _dismissUndoBar();
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final displayText =
+        title.trim().isEmpty ? "已删除该待办" : "已删除「${title.trim()}」";
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _TodoUndoDeleteBar(
+        message: displayText,
+        duration: const Duration(milliseconds: 4500),
+        onUndo: _undoPendingDelete,
+        onDismissed: () {
+          if (_undoOverlayEntry == entry) {
+            entry.remove();
+            _undoOverlayEntry = null;
+          }
+        },
+      ),
+    );
+    _undoOverlayEntry = entry;
+    overlay.insert(entry);
+  }
+
   Future<void> _deleteTodo(TodoItem row) async {
     final id = row["id"] as int;
     if (_deletingIds.contains(id)) return;
@@ -966,8 +1060,8 @@ class _TodoPageState extends State<TodoPage>
         ),
         content: Text(
           title.isEmpty
-              ? "确定要删除这条待办事项吗？删除后无法恢复。"
-              : "确定要删除「$title」吗？删除后无法恢复。",
+              ? "确定要删除这条待办事项吗？"
+              : "确定要删除「$title」吗？",
           style: const TextStyle(fontSize: 14),
         ),
         actions: [
@@ -989,12 +1083,18 @@ class _TodoPageState extends State<TodoPage>
 
     if (confirmed != true || !mounted) return;
 
+    // 若上一条待办仍在等待撤销窗口，先立即提交上一条删除
+    if (_pendingDeleteId != null) {
+      _flushPendingDelete();
+    }
+
     HapticFeedback.lightImpact();
     _toggleDebounceTimers[id]?.cancel();
     _toggleDebounceTimers.remove(id);
     _celebrateTimers[id]?.cancel();
     _celebratingIds.remove(id);
 
+    final prevOrderIdx = _customOrderIds.indexOf(id);
     setState(() {
       _deletingIds.add(id);
       _customOrderIds.remove(id);
@@ -1003,7 +1103,7 @@ class _TodoPageState extends State<TodoPage>
     unawaited(_saveCustomOrder());
 
     Timer(const Duration(milliseconds: 320), () {
-      if (!mounted) return;
+      if (!mounted || !_deletingIds.contains(id)) return;
       setState(() {
         _deletingIds.remove(id);
         _optimisticDeleted.add(id);
@@ -1011,20 +1111,15 @@ class _TodoPageState extends State<TodoPage>
     });
 
     final targetId = id.isNegative ? (row["_realId"] as int?) : id;
-    if (targetId == null) return;
+    _pendingDeleteId = id;
+    _pendingDeleteTargetId = targetId;
+    _pendingDeleteOrderIndex = prevOrderIdx >= 0 ? prevOrderIdx : null;
 
-    try {
-      await widget.cloud.deleteTodo(targetId);
-      unawaited(widget.onRefresh());
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _deletingIds.remove(id);
-        _optimisticDeleted.remove(id);
-      });
-      _syncDesktopWidget();
-      showGoldenToast(context, "删除失败", "网络波动，该条待办已恢复");
-    }
+    _showUndoDeleteBar(title);
+    _pendingDeleteTimer = Timer(
+      const Duration(milliseconds: 4500),
+      _flushPendingDelete,
+    );
   }
 
   @override
@@ -1225,9 +1320,9 @@ class _TodoPageState extends State<TodoPage>
                                         ),
                                       ],
                                       const Spacer(),
-                                      DropdownButton<String>(
+                                      AegisBubbleDropdown<String>(
                                         value: _filter,
-                                        underline: const SizedBox(),
+                                        menuWidth: 126,
                                         items: const [
                                           DropdownMenuItem<String>(
                                               value: "all", child: Text("全部")),
@@ -1404,19 +1499,24 @@ class _TodoPageState extends State<TodoPage>
                                           ),
                                         );
                                       },
-                                      child: _TiltBlockCard(
-                                        row: row,
-                                        ddlText:
-                                        _formatDeadline(row["deadline"]),
-                                        overdue: _isOverdue(row),
-                                        carriedOver: _isCarriedOverToday(row),
-                                        readonly: effectivePartnerScope,
-                                        isDeleting:
-                                        _deletingIds.contains(rowId),
-                                        onToggle: (done) =>
-                                            _toggleTodo(row, done),
-                                        onEdit: () => _showEditDialog(row),
-                                        onDelete: () => _deleteTodo(row),
+                                      child: _UndoRestoreEntrance(
+                                        active: _restoringIds.contains(rowId),
+                                        isList: false,
+                                        child: _TiltBlockCard(
+                                          row: row,
+                                          ddlText:
+                                              _formatDeadline(row["deadline"]),
+                                          overdue: _isOverdue(row),
+                                          carriedOver:
+                                              _isCarriedOverToday(row),
+                                          readonly: effectivePartnerScope,
+                                          isDeleting:
+                                              _deletingIds.contains(rowId),
+                                          onToggle: (done) =>
+                                              _toggleTodo(row, done),
+                                          onEdit: () => _showEditDialog(row),
+                                          onDelete: () => _deleteTodo(row),
+                                        ),
                                       ),
                                     ),
                                   );
@@ -1476,27 +1576,33 @@ class _TodoPageState extends State<TodoPage>
                                         ),
                                       );
                                     },
-                                    child: _TodoListRow(
-                                      row: row,
-                                      index: i,
-                                      animateEntrance: _enableEntranceAnim,
-                                      returnOffsetDy:
-                                      _returnSlideOffsets[resolvedId] ??
-                                          0.0,
-                                      returnToken:
-                                      _returnSlideTokens[resolvedId] ?? 0,
-                                      isReturningLeader:
-                                      _returningLeaderId == resolvedId,
-                                      ddlText: _formatDeadline(row["deadline"]),
-                                      overdue: _isOverdue(row),
-                                      carriedOver: _isCarriedOverToday(row),
-                                      readonly: effectivePartnerScope,
-                                      isDeleting:
-                                      _deletingIds.contains(row["id"]),
-                                      onToggle: (done) =>
-                                          _toggleTodo(row, done),
-                                      onEdit: () => _showEditDialog(row),
-                                      onDelete: () => _deleteTodo(row),
+                                    child: _UndoRestoreEntrance(
+                                      active:
+                                          _restoringIds.contains(row["id"]),
+                                      isList: true,
+                                      child: _TodoListRow(
+                                        row: row,
+                                        index: i,
+                                        animateEntrance: _enableEntranceAnim,
+                                        returnOffsetDy:
+                                            _returnSlideOffsets[resolvedId] ??
+                                                0.0,
+                                        returnToken:
+                                            _returnSlideTokens[resolvedId] ?? 0,
+                                        isReturningLeader:
+                                            _returningLeaderId == resolvedId,
+                                        ddlText:
+                                            _formatDeadline(row["deadline"]),
+                                        overdue: _isOverdue(row),
+                                        carriedOver: _isCarriedOverToday(row),
+                                        readonly: effectivePartnerScope,
+                                        isDeleting:
+                                            _deletingIds.contains(row["id"]),
+                                        onToggle: (done) =>
+                                            _toggleTodo(row, done),
+                                        onEdit: () => _showEditDialog(row),
+                                        onDelete: () => _deleteTodo(row),
+                                      ),
                                     ),
                                   ),
                                 );
@@ -2696,6 +2802,250 @@ class _3DDragProxyCardState extends State<_3DDragProxyCard>
         );
       },
       child: widget.child,
+    );
+  }
+}
+
+/// 撤销删除后恢复待办时的丝滑展开动效（列表用高度撑开+渐显+微缩放，网格用弹性放大+渐显）
+class _UndoRestoreEntrance extends StatelessWidget {
+  final bool active;
+  final bool isList;
+  final Widget child;
+
+  const _UndoRestoreEntrance({
+    required this.active,
+    required this.isList,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!active) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, inner) {
+        final fade = (t * 1.25).clamp(0.0, 1.0);
+        final scale = 0.94 + 0.06 * t;
+        final scaled = Opacity(
+          opacity: fade,
+          child: Transform.scale(scale: scale, child: inner),
+        );
+        if (!isList) return scaled;
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: t.clamp(0.0, 1.0),
+            child: scaled,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// 底部毛玻璃「已删除 · 撤销」悬浮提示条（延迟提交云端前可零延迟恢复）
+class _TodoUndoDeleteBar extends StatefulWidget {
+  final String message;
+  final Duration duration;
+  final VoidCallback onUndo;
+  final VoidCallback onDismissed;
+
+  const _TodoUndoDeleteBar({
+    required this.message,
+    required this.duration,
+    required this.onUndo,
+    required this.onDismissed,
+  });
+
+  @override
+  State<_TodoUndoDeleteBar> createState() => _TodoUndoDeleteBarState();
+}
+
+class _TodoUndoDeleteBarState extends State<_TodoUndoDeleteBar>
+    with TickerProviderStateMixin {
+  late final AnimationController _enterCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    reverseDuration: const Duration(milliseconds: 200),
+  );
+  late final AnimationController _progressCtrl = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+  );
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterCtrl.forward();
+    _progressCtrl.forward().whenComplete(() {
+      if (mounted && !_closing) _close();
+    });
+  }
+
+  Future<void> _close() async {
+    if (_closing) return;
+    _closing = true;
+    await _enterCtrl.reverse();
+    if (mounted) widget.onDismissed();
+  }
+
+  @override
+  void dispose() {
+    _enterCtrl.dispose();
+    _progressCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final surface = isDark
+        ? const Color(0xFF141E30).withValues(alpha: 0.90)
+        : Colors.white.withValues(alpha: 0.94);
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    final curved = CurvedAnimation(
+      parent: _enterCtrl,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: bottomInset + 92,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.7),
+                end: Offset.zero,
+              ).animate(curved),
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.34 : 0.10,
+                        ),
+                        blurRadius: 20,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : Colors.black.withValues(alpha: 0.06),
+                            width: 0.85,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 10, 10, 9),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: textColor.withValues(alpha: 0.65),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      widget.message,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: textColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: accent,
+                                      backgroundColor: accent.withValues(
+                                        alpha: isDark ? 0.15 : 0.10,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      if (_closing) return;
+                                      widget.onUndo();
+                                      _close();
+                                    },
+                                    child: const Text(
+                                      "撤销",
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AnimatedBuilder(
+                              animation: _progressCtrl,
+                              builder: (_, __) => Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: (1.0 - _progressCtrl.value)
+                                      .clamp(0.0, 1.0),
+                                  child: Container(
+                                    height: 1.8,
+                                    color: accent.withValues(
+                                      alpha: isDark ? 0.55 : 0.45,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

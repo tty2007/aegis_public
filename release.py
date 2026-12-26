@@ -140,6 +140,22 @@ def push_git(tag: str):
         run_cmd(["git", "add", "."])
         run_cmd(["git", "commit", "-m", f"chore(release): {tag}"])
     for remote in remotes:
+        # 推送前先检查是否落后于远端，避免 non-fast-forward 中断后续双平台 Release 上传
+        subprocess.run(
+            ["git", "fetch", remote, "main"],
+            cwd=ROOT,
+            check=False,
+        )
+        behind = subprocess.check_output(
+            ["git", "rev-list", "--count", f"main..{remote}/main"],
+            cwd=ROOT,
+            text=True,
+        ).strip()
+        if behind.isdigit() and int(behind) > 0:
+            raise RuntimeError(
+                f"本地 main 落后 {remote}/main 共 {behind} 个提交，"
+                f"请先执行 `git pull --rebase {remote} main` 处理后再发布。"
+            )
         run_cmd(["git", "push", remote, "main"])
 
 

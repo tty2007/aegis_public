@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -44,6 +45,16 @@ class NotificationService {
           playSound: true,
           enableVibration: true,
           vibrationPattern: Int64List.fromList([0, 140, 100, 180]),
+        ),
+      );
+      await androidImpl.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _alarmChannelId,
+          'Aegis 日程与待办闹钟',
+          description: '待办截止、日程与番茄钟结束的精确提醒',
+          importance: Importance.max,
+          playSound: true,
+          enableVibration: true,
         ),
       );
     }
@@ -106,8 +117,7 @@ class NotificationService {
     final notifId = _instantSeq++ % 899999 + 2000000;
     final title =
     isLove ? '收到$partnerName的爱心雨' : '收到$partnerName的轻敲';
-    final body = customBody ??
-        (isLove ? '$partnerName轻敲了你一下 ❤️' : '$partnerName轻敲了你一下');
+    final body = customBody ?? '$partnerName轻敲了你一下';
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -142,7 +152,7 @@ class NotificationService {
   }) async {
     if (completedTitles.isEmpty) return;
     final title = isAllDone
-        ? "$partnerName 完成了全部待办 🎉"
+        ? "$partnerName 完成了全部待办"
         : "$partnerName 完成了 ${completedTitles.length} 项待办";
     await showInstant(
       title: title,
@@ -156,37 +166,100 @@ class NotificationService {
     required String title,
     required String body,
     required DateTime triggerTime,
+    bool fullScreenIntent = true,
   }) async {
     await init();
-    if (triggerTime.isBefore(DateTime.now())) return;
+    final now = DateTime.now();
+    if (triggerTime.isBefore(now)) {
+      if (kDebugMode) {
+        debugPrint('[Notif] skip past id=$id trigger=$triggerTime now=$now');
+      }
+      return;
+    }
+
+    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (kDebugMode && androidImpl != null) {
+      final enabled = await androidImpl.areNotificationsEnabled();
+      final exact = await androidImpl.canScheduleExactNotifications();
+      debugPrint(
+        '[Notif] precheck id=$id enabled=$enabled exact=$exact trigger=$triggerTime now=$now',
+      );
+    }
 
     final tzTime = tz.TZDateTime.from(triggerTime, tz.local);
-    const details = NotificationDetails(
+    final details = NotificationDetails(
       android: AndroidNotificationDetails(
         _alarmChannelId,
         'Aegis 日程与待办闹钟',
-        channelDescription: '待办截止与日程开始前的精确提醒',
+        channelDescription: '待办截止、日程与番茄钟结束的精确提醒',
         importance: Importance.max,
         priority: Priority.max,
         visibility: NotificationVisibility.public,
         category: AndroidNotificationCategory.alarm,
-        fullScreenIntent: true,
+        fullScreenIntent: fullScreenIntent,
         playSound: true,
         enableVibration: true,
       ),
     );
 
-    await _plugin.zonedSchedule(
-      id: id,
-      title: title,
-      body: body,
-      scheduledDate: tzTime,
-      notificationDetails: details,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-    );
+    try {
+      await _plugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: tzTime,
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+      if (kDebugMode) {
+        debugPrint('[Notif] scheduled exact id=$id at $tzTime');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[Notif] exact FAILED id=$id err=$e, trying alarmClock');
+      }
+      try {
+        await _plugin.zonedSchedule(
+          id: id,
+          title: title,
+          body: body,
+          scheduledDate: tzTime,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.alarmClock,
+        );
+        if (kDebugMode) {
+          debugPrint('[Notif] scheduled alarmClock id=$id at $tzTime');
+        }
+      } catch (e2) {
+        if (kDebugMode) {
+          debugPrint('[Notif] alarmClock FAILED id=$id err=$e2, trying inexact');
+        }
+        try {
+          await _plugin.zonedSchedule(
+            id: id,
+            title: title,
+            body: body,
+            scheduledDate: tzTime,
+            notificationDetails: details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          );
+          if (kDebugMode) {
+            debugPrint('[Notif] scheduled inexact id=$id at $tzTime');
+          }
+        } catch (e3) {
+          if (kDebugMode) {
+            debugPrint('[Notif] inexact FAILED id=$id err=$e3');
+          }
+        }
+      }
+    }
   }
 
   Future<void> cancel(int id) async {
+    if (kDebugMode) {
+      debugPrint('[Notif] cancel id=$id');
+    }
     await _plugin.cancel(id: id);
   }
 

@@ -96,6 +96,7 @@ class _AegisMobileAppState extends State<AegisMobileApp>
               _fromSettings = false;
               _homeInitialIndex = 0;
               _isSigningOutTransition = false;
+              WeatherService.instance.replacePartnerWeather(null, 0.0);
             }
           });
         }

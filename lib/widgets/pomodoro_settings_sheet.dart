@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
+import 'aegis_bubble_dropdown.dart';
 
 /// 番茄钟专属设置底部弹窗
 Future<void> showPomodoroSettingsSheet(
@@ -63,9 +64,6 @@ class _PomodoroSettingsSheetContent extends StatelessWidget {
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
-
     return SizedBox(
       height: 48,
       child: Row(
@@ -73,41 +71,12 @@ class _PomodoroSettingsSheetContent extends StatelessWidget {
           Expanded(
             child: Text(title, style: const TextStyle(fontSize: 14.5)),
           ),
-          Container(
+          AegisBubbleDropdown<T>(
+            value: value,
             height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: isDark ? 0.12 : 0.06),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: (isDark ? Colors.white : const Color(0xFF0F172A))
-                    .withValues(alpha: 0.14),
-                width: 0.9,
-              ),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<T>(
-                value: value,
-                isDense: true,
-                borderRadius: BorderRadius.circular(10),
-                icon: Icon(
-                  Icons.unfold_more_rounded,
-                  size: 16,
-                  color: (isDark ? Colors.white : const Color(0xFF0F172A))
-                      .withValues(alpha: 0.55),
-                ),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                ),
-                items: items,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  onChanged(v);
-                },
-              ),
-            ),
+            menuWidth: 136,
+            items: items,
+            onChanged: onChanged,
           ),
         ],
       ),
@@ -192,6 +161,12 @@ class _PomodoroSettingsSheetContent extends StatelessWidget {
                 title: "提示音",
                 value: s.pomodoroSound,
                 onChanged: s.setPomodoroSound,
+              ),
+              _hairline(isDark),
+              _switchRow(
+                title: "专注时自动同步状态",
+                value: s.pomodoroSyncStatus,
+                onChanged: s.setPomodoroSyncStatus,
               ),
               _hairline(isDark),
               _switchRow(

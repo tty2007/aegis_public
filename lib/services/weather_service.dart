@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants.dart';
 
@@ -207,18 +208,22 @@ class WeatherService extends ChangeNotifier {
   static const String _kPartnerWeatherKey = "aegis_partner_weather_v1";
   static const String _kPartnerWeatherSyncTsKey =
       "aegis_partner_weather_sync_ts_v1";
-  static const int _geoCacheTtlHours = 12;
+  static const String _kManualCityKey = "aegis_weather_manual_city_v1";
+  static const int _geoCacheTtlHours = 6;
 
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 8),
+      connectTimeout: const Duration(seconds: 4),
+      receiveTimeout: const Duration(seconds: 5),
     ),
   );
 
   WeatherSnapshot? _current;
   WeatherSnapshot? _partnerWeather;
   double _lastPartnerWeatherSyncTs = 0.0;
+  String? _manualCityName;
+  double? _manualLat;
+  double? _manualLon;
   bool _loading = false;
   Future<WeatherSnapshot?>? _inFlight;
 
@@ -226,6 +231,12 @@ class WeatherService extends ChangeNotifier {
   Future<void> Function(WeatherSnapshot? snap)? onSyncMyWeather;
 
   WeatherSnapshot? get current => _current;
+  String? get manualCityName => _manualCityName;
+  bool get hasManualCity =>
+      _manualCityName != null &&
+      _manualCityName!.isNotEmpty &&
+      _manualLat != null &&
+      _manualLon != null;
 
   /// 搭档当地天气（仅当 6 小时内有同步时有效，避免展示陈旧温度）
   WeatherSnapshot? get partnerWeather {
@@ -258,8 +269,89 @@ class WeatherService extends ChangeNotifier {
       }
       _lastPartnerWeatherSyncTs =
           prefs.getDouble(_kPartnerWeatherSyncTsKey) ?? 0.0;
+      final rawManual = prefs.getString(_kManualCityKey);
+      if (rawManual != null && rawManual.isNotEmpty) {
+        final map = jsonDecode(rawManual);
+        if (map is Map<String, dynamic>) {
+          _manualCityName = (map["city"] ?? "").toString().trim();
+          _manualLat = (map["lat"] as num?)?.toDouble();
+          _manualLon = (map["lon"] as num?)?.toDouble();
+        }
+      }
       notifyListeners();
     } catch (_) {}
+  }
+
+  /// 设置手动选择的城市（优先级高于自动定位）
+  Future<WeatherSnapshot?> setManualCity({
+    required String cityName,
+    required double lat,
+    required double lon,
+  }) async {
+    _manualCityName = cityName.trim();
+    _manualLat = lat;
+    _manualLon = lon;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kManualCityKey,
+      jsonEncode({"city": _manualCityName, "lat": lat, "lon": lon}),
+    );
+    notifyListeners();
+    return refreshIfNeeded(force: true);
+  }
+
+  /// 清除手动城市，恢复手机自动粗略定位
+  Future<WeatherSnapshot?> clearManualCity() async {
+    _manualCityName = null;
+    _manualLat = null;
+    _manualLon = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kManualCityKey);
+    await prefs.remove(_kGeoCacheKey);
+    notifyListeners();
+    return refreshIfNeeded(force: true);
+  }
+
+  /// 使用 Open-Meteo 免费 Geocoding 接口搜索城市（无 Key）
+  Future<List<WeatherCityOption>> searchCities(String query) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return [];
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://geocoding-api.open-meteo.com/v1/search",
+        queryParameters: {
+          "name": clean,
+          "count": 8,
+          "language": "zh",
+          "format": "json",
+        },
+      );
+      final results = resp.data?["results"];
+      if (results is! List) return [];
+      return results
+          .whereType<Map>()
+          .map((item) {
+            final name = (item["name"] ?? "").toString().trim();
+            final admin1 = (item["admin1"] ?? "").toString().trim();
+            final country = (item["country"] ?? "").toString().trim();
+            final lat = (item["latitude"] as num?)?.toDouble();
+            final lon = (item["longitude"] as num?)?.toDouble();
+            if (name.isEmpty || lat == null || lon == null) return null;
+            final subtitle = [admin1, country]
+                .where((e) => e.isNotEmpty && e != name)
+                .join(" · ");
+            return WeatherCityOption(
+              name: name,
+              subtitle: subtitle,
+              lat: lat,
+              lon: lon,
+            );
+          })
+          .whereType<WeatherCityOption>()
+          .toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   /// 静默更新搭档当地天气（不弹通知、不进收件箱）
@@ -297,12 +389,15 @@ class WeatherService extends ChangeNotifier {
     return "${gLat.toStringAsFixed(2)},${gLon.toStringAsFixed(2)}";
   }
 
-  /// 根据需要刷新天气（自动去重 + 动态 TTL 节流）
+  /// 根据需要刷新天气（自动去重 + 动态 TTL 节流；force=true 时立即重新定位并拉取最新天气）
   Future<WeatherSnapshot?> refreshIfNeeded({bool force = false}) async {
     if (!force && _current != null && _current!.isFresh()) {
       return _current;
     }
-    if (_inFlight != null) return _inFlight!;
+    if (_inFlight != null) {
+      if (!force) return _inFlight!;
+      await _inFlight;
+    }
 
     final task = _doRefresh(force: force);
     _inFlight = task;
@@ -318,13 +413,19 @@ class WeatherService extends ChangeNotifier {
   Future<WeatherSnapshot?> _doRefresh({required bool force}) async {
     _loading = true;
     notifyListeners();
+    final totalSw = Stopwatch()..start();
     try {
+      final geoSw = Stopwatch()..start();
       final geo = await _resolveCoarseLocation(force: force);
+      if (kDebugMode) {
+        debugPrint(
+          "[WeatherPerf] geo=${geoSw.elapsedMilliseconds}ms city='${geo?.city}'",
+        );
+      }
       if (geo == null) return _current;
 
       final lat = geo.lat;
       final lon = geo.lon;
-      final city = geo.city;
       final gridKey = toGridKey(lat, lon);
 
       // 1. 尝试读取 Supabase 共享缓存（表未创建时静默跳过）
@@ -336,14 +437,41 @@ class WeatherService extends ChangeNotifier {
         }
       }
 
-      // 2. 拉取 Open-Meteo 实时天气（免 Key，全球可用）
-      final live = await _fetchOpenMeteo(
+      // 2. 并行拉取「中文城市名反查」与「Open-Meteo 实时天气」，大幅缩短等待时间
+      final netSw = Stopwatch()..start();
+      final cityFuture = geo.city.isNotEmpty
+          ? Future.value(geo.city)
+          : _reverseCityLabel(lat, lon);
+      final weatherFuture = _fetchOpenMeteo(
         lat: lat,
         lon: lon,
-        cityName: city,
+        cityName: geo.city,
         gridKey: gridKey,
       );
-      if (live != null) {
+
+      final results = await Future.wait<dynamic>([cityFuture, weatherFuture]);
+      if (kDebugMode) {
+        debugPrint(
+          "[WeatherPerf] net=${netSw.elapsedMilliseconds}ms total=${totalSw.elapsedMilliseconds}ms",
+        );
+      }
+      final resolvedCity = (results[0] as String?) ?? geo.city;
+      final rawLive = results[1] as WeatherSnapshot?;
+
+      if (rawLive != null) {
+        final live = (resolvedCity.isNotEmpty && rawLive.cityName.isEmpty)
+            ? WeatherSnapshot(
+                kind: rawLive.kind,
+                temperatureC: rawLive.temperatureC,
+                windSpeedKmh: rawLive.windSpeedKmh,
+                isDay: rawLive.isDay,
+                conditionText: rawLive.conditionText,
+                cityName: resolvedCity,
+                gridKey: rawLive.gridKey,
+                source: rawLive.source,
+                fetchedAt: rawLive.fetchedAt,
+              )
+            : rawLive;
         await _saveSnapshot(live);
         unawaited(_tryUpsertSupabaseCache(live));
         return live;
@@ -359,6 +487,15 @@ class WeatherService extends ChangeNotifier {
   }
 
   Future<_GeoPoint?> _resolveCoarseLocation({bool force = false}) async {
+    // 1. 优先使用用户手动选择的城市
+    if (hasManualCity) {
+      return _GeoPoint(
+        lat: _manualLat!,
+        lon: _manualLon!,
+        city: _manualCityName!,
+      );
+    }
+
     final prefs = await SharedPreferences.getInstance();
     if (!force) {
       final raw = prefs.getString(_kGeoCacheKey);
@@ -382,7 +519,43 @@ class WeatherService extends ChangeNotifier {
       }
     }
 
-    // 粗略 IP 定位（无需额外定位权限，作为零依赖默认方案）
+    // 2. 优先尝试手机系统粗略定位（先读瞬时已知位置，避免室内/模拟器苦等 10 秒超时）
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (serviceEnabled) {
+        LocationPermission permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.whileInUse ||
+            permission == LocationPermission.always) {
+          Position? pos = await Geolocator.getLastKnownPosition();
+          pos ??= await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.low,
+              timeLimit: Duration(seconds: 2),
+            ),
+          );
+          final point = _GeoPoint(
+            lat: pos.latitude,
+            lon: pos.longitude,
+            city: "",
+          );
+          await prefs.setString(
+            _kGeoCacheKey,
+            jsonEncode({
+              "lat": pos.latitude,
+              "lon": pos.longitude,
+              "city": "",
+              "ts": DateTime.now().toIso8601String(),
+            }),
+          );
+          return point;
+        }
+      }
+    } catch (_) {}
+
+    // 3. 兜底：若用户未授予定位权限或无定位服务，降级为粗略 IP 定位
     try {
       final resp = await _dio.get<Map<String, dynamic>>(
         "https://ipwho.is/",
@@ -409,6 +582,29 @@ class WeatherService extends ChangeNotifier {
     } catch (_) {}
 
     return null;
+  }
+
+  /// 轻量逆地理编码（失败时返回空字符串，不影响天气准确性）
+  Future<String> _reverseCityLabel(double lat, double lon) async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://api.bigdatacloud.net/data/reverse-geocode-client",
+        queryParameters: {
+          "latitude": lat.toStringAsFixed(3),
+          "longitude": lon.toStringAsFixed(3),
+          "localityLanguage": "zh",
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 3)),
+      );
+      final data = resp.data;
+      if (data == null) return "";
+      final city = (data["city"] ?? data["locality"] ?? data["principalSubdivision"] ?? "")
+          .toString()
+          .trim();
+      return city;
+    } catch (_) {
+      return "";
+    }
   }
 
   Future<WeatherSnapshot?> _tryFetchSupabaseCache(String gridKey) async {
@@ -586,6 +782,20 @@ class WeatherService extends ChangeNotifier {
     } catch (_) {}
     unawaited(onSyncMyWeather?.call(snap));
   }
+}
+
+class WeatherCityOption {
+  final String name;
+  final String subtitle;
+  final double lat;
+  final double lon;
+
+  const WeatherCityOption({
+    required this.name,
+    required this.subtitle,
+    required this.lat,
+    required this.lon,
+  });
 }
 
 class _GeoPoint {

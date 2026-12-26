@@ -182,7 +182,7 @@ class _AegisKeepAliveTaskHandler extends TaskHandler {
         final notifTitle =
         isLove ? "收到$partnerName的爱心雨" : "收到$partnerName的轻敲";
         final notifBody = isLove
-            ? "$partnerName对你说：$myDisplayName，我也超级爱你❤️"
+            ? "$partnerName对你说：$myDisplayName，我也超级爱你"
             : "$partnerName轻敲了你一下";
 
         await NotificationService.instance.notifyPartnerNudge(

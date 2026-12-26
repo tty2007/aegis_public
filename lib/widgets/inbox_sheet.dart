@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/space_relation_theme.dart';
 import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
@@ -445,8 +446,28 @@ class _WeatherCareBanner extends StatefulWidget {
 }
 
 class _WeatherCareBannerState extends State<_WeatherCareBanner> {
+  static const String _kCooldownKey = "aegis_last_weather_care_sent_ms";
+  static const int _cooldownMs = 30 * 60 * 1000; // 30 分钟本地冷却，防手滑连发
+
   bool _sending = false;
   bool _sent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCooldown();
+  }
+
+  Future<void> _loadCooldown() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastMs = prefs.getInt(_kCooldownKey) ?? 0;
+      if (lastMs > 0 &&
+          DateTime.now().millisecondsSinceEpoch - lastMs < _cooldownMs) {
+        if (mounted) setState(() => _sent = true);
+      }
+    } catch (_) {}
+  }
 
   (IconData, String, String, Color) _buildCareMeta(
     WeatherSnapshot snap,
@@ -519,6 +540,13 @@ class _WeatherCareBannerState extends State<_WeatherCareBanner> {
         body: message,
         isSent: true,
       );
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(
+          _kCooldownKey,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      } catch (_) {}
       if (mounted) {
         setState(() => _sent = true);
         showGoldenToast(context, "已轻敲提醒搭档", message);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import '../core/app_settings.dart';
+import '../services/notification_service.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
 import '../widgets/fluent_motion.dart';
@@ -18,7 +19,8 @@ class PomodoroPage extends StatefulWidget {
 }
 
 class _PomodoroPageState extends State<PomodoroPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  static const int _pomodoroNotifId = 990001;
   Timer? _timer;
   bool _isRunning = false;
   bool _isRestPhase = false;
@@ -61,6 +63,17 @@ class _PomodoroPageState extends State<PomodoroPage>
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeInOutCubic,
   );
+  // 顶部双滚轮共享聚焦动画控制器：确保「专注」与「休息」缩放/渐隐严格同步
+  late final AnimationController _wheelFocusCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 560),
+    reverseDuration: const Duration(milliseconds: 460),
+  );
+  late final Animation<double> _wheelFocusAnim = CurvedAnimation(
+    parent: _wheelFocusCtrl,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInOutCubic,
+  );
 
   // 时光倒流重置动画控制器
   late final AnimationController _rewindCtrl = AnimationController(
@@ -71,6 +84,14 @@ class _PomodoroPageState extends State<PomodoroPage>
   int _rewindTargetTotal = 0;
   bool _isRewinding = false;
   double _resetIconTurns = 0.0;
+  bool _wheelTouching = false;
+  bool _isAppForeground = true;
+  bool _easterEggActive = false;
+  DateTime? _lastEasterEggAt;
+  Timer? _easterEggDelayTimer;
+  OverlayEntry? _confettiEntry;
+  UserStatus? _prevStatusBeforeFocus;
+  bool _didSetAutoFocusStatus = false;
 
   @override
   void initState() {
@@ -78,7 +99,29 @@ class _PomodoroPageState extends State<PomodoroPage>
     _totalSecs = widget.settings.pomodoroFocusMins * 60;
     _remainSecs = _totalSecs.toDouble();
     widget.settings.addListener(_onSettingsChanged);
+    WidgetsBinding.instance.addObserver(this);
     _startAccelerometerListener();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _isAppForeground = true;
+      if (_isRunning && _endTime != null && mounted) {
+        final left =
+            _endTime!.difference(DateTime.now()).inMilliseconds / 1000.0;
+        if (left <= 0) {
+          _onPhaseFinished();
+        } else {
+          setState(() => _remainSecs = left);
+          _notifyStateChanged();
+        }
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _isAppForeground = false;
+    }
   }
 
   void _onSettingsChanged() {
@@ -166,6 +209,7 @@ class _PomodoroPageState extends State<PomodoroPage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.settings.removeListener(_onSettingsChanged);
     _timer?.cancel();
     _flipDebounceTimer?.cancel();
@@ -176,11 +220,16 @@ class _PomodoroPageState extends State<PomodoroPage>
     if (_isFullscreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
+    _restoreFocusStatus();
+    _easterEggDelayTimer?.cancel();
+    _confettiEntry?.remove();
+    _confettiEntry = null;
     _tickNotifier.dispose();
     _pulseCtrl.dispose();
     _auroraCtrl.dispose();
     _rippleCtrl.dispose();
     _handCtrl.dispose();
+    _wheelFocusCtrl.dispose();
     _rewindCtrl.dispose();
     super.dispose();
   }
@@ -201,6 +250,67 @@ class _PomodoroPageState extends State<PomodoroPage>
     }
   }
 
+  void _syncFocusStatus() {
+    if (!widget.settings.pomodoroSyncStatus || _isRestPhase) return;
+    if (!_didSetAutoFocusStatus) {
+      final current = widget.settings.myStatus;
+      _prevStatusBeforeFocus =
+          current?.code == "pomodoro_focus" ? null : current;
+      _didSetAutoFocusStatus = true;
+    }
+    final target = _endTime ??
+        DateTime.now().add(Duration(seconds: _remainSecs.ceil()));
+    final hh = target.hour.toString().padLeft(2, '0');
+    final mm = target.minute.toString().padLeft(2, '0');
+    final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
+    final expiresAt = target.millisecondsSinceEpoch / 1000.0 + 120.0;
+    unawaited(
+      widget.settings.setMyStatus(
+        UserStatus(
+          code: "pomodoro_focus",
+          emoji: "🍅",
+          label: "专注中",
+          text: "预计 $hh:$mm 结束",
+          updatedAt: nowSec,
+          expiresAt: expiresAt,
+        ),
+      ),
+    );
+  }
+
+  void _restoreFocusStatus() {
+    if (!_didSetAutoFocusStatus) return;
+    final prev = _prevStatusBeforeFocus;
+    _prevStatusBeforeFocus = null;
+    _didSetAutoFocusStatus = false;
+    // 若用户中途手动改了其他状态，则不覆盖用户的最新状态
+    if (widget.settings.myStatus?.code != "pomodoro_focus") return;
+    final restore = (prev != null && !prev.isExpired) ? prev : null;
+    unawaited(widget.settings.setMyStatus(restore));
+  }
+
+  void _schedulePhaseNotification() {
+    final target = _endTime;
+    if (target == null || !target.isAfter(DateTime.now())) return;
+    final title = _isRestPhase ? "休息结束" : "专注时间到";
+    final body = _isRestPhase
+        ? "能量已恢复，随时可以开启下一轮专注"
+        : "辛苦了，起来喝口水、远眺放松一下吧";
+    unawaited(
+      NotificationService.instance.scheduleReminder(
+        id: _pomodoroNotifId,
+        title: title,
+        body: body,
+        triggerTime: target,
+        fullScreenIntent: false,
+      ),
+    );
+  }
+
+  void _cancelPhaseNotification() {
+    unawaited(NotificationService.instance.cancel(_pomodoroNotifId));
+  }
+
   void _startTimer({bool fromFlip = false}) {
     if (_isRunning || _isRewinding) return;
     _endTime =
@@ -208,8 +318,11 @@ class _PomodoroPageState extends State<PomodoroPage>
     _pulseCtrl.repeat(reverse: true);
     _auroraCtrl.repeat();
     _handCtrl.forward();
+    _wheelFocusCtrl.forward();
     setState(() => _isRunning = true);
     _notifyStateChanged();
+    _syncFocusStatus();
+    _schedulePhaseNotification();
     unawaited(_updateKeepScreenOn());
 
     _timer?.cancel();
@@ -231,12 +344,15 @@ class _PomodoroPageState extends State<PomodoroPage>
     _pulseCtrl.animateTo(0.0, duration: const Duration(milliseconds: 300));
     _auroraCtrl.stop();
     _handCtrl.reverse();
+    _wheelFocusCtrl.reverse();
     setState(() {
       _remainSecs = (_endTime!.difference(DateTime.now()).inMilliseconds / 1000.0)
           .clamp(0, _totalSecs.toDouble());
       _isRunning = false;
     });
     _notifyStateChanged();
+    _restoreFocusStatus();
+    _cancelPhaseNotification();
     unawaited(_updateKeepScreenOn());
 
     if (fromFlip && mounted && !_isFullscreen) {
@@ -251,6 +367,8 @@ class _PomodoroPageState extends State<PomodoroPage>
     }
 
     setState(() => _resetIconTurns -= 1.0);
+    _restoreFocusStatus();
+    _cancelPhaseNotification();
 
     _timer?.cancel();
     _pulseCtrl.stop();
@@ -267,6 +385,7 @@ class _PomodoroPageState extends State<PomodoroPage>
     // 已经在初始满值状态，直接归位即可
     if (!_isRestPhase && (currentRemain - targetTotal).abs() < 0.05) {
       _handCtrl.reverse();
+      _wheelFocusCtrl.reverse();
       setState(() {
         _isRunning = false;
         _endTime = null;
@@ -284,6 +403,7 @@ class _PomodoroPageState extends State<PomodoroPage>
 
     // 倒流期间保持指针展开，让用户清晰看到指针逆时针退回起点
     _handCtrl.value = 1.0;
+    _wheelFocusCtrl.reverse();
 
     setState(() {
       _isRunning = false;
@@ -330,6 +450,7 @@ class _PomodoroPageState extends State<PomodoroPage>
     _pulseCtrl.animateTo(0.0, duration: const Duration(milliseconds: 300));
     _auroraCtrl.stop();
     _handCtrl.reverse();
+    _wheelFocusCtrl.reverse();
 
     if (widget.settings.pomodoroSound) {
       unawaited(SystemSound.play(SystemSoundType.alert));
@@ -348,6 +469,23 @@ class _PomodoroPageState extends State<PomodoroPage>
       _remainSecs = 0;
     });
     _notifyStateChanged();
+    _restoreFocusStatus();
+    final finishedInBackground = !_isAppForeground;
+    final finishedRest = _isRestPhase;
+    if (finishedInBackground) {
+      // 应用在后台时由 Timer 先触发到点，直接用同一 ID 弹出系统通知，避免提前 cancel 吞掉闹钟
+      unawaited(
+        NotificationService.instance.showInstant(
+          id: _pomodoroNotifId,
+          title: finishedRest ? "休息结束" : "专注时间到",
+          body: finishedRest
+              ? "能量已恢复，随时可以开启下一轮专注"
+              : "辛苦了，起来喝口水、远眺放松一下吧",
+        ),
+      );
+    } else {
+      _cancelPhaseNotification();
+    }
     unawaited(_updateKeepScreenOn());
 
     if (_isFullscreen && mounted) {
@@ -358,7 +496,7 @@ class _PomodoroPageState extends State<PomodoroPage>
       final mins = widget.settings.pomodoroFocusMins;
       await widget.settings.recordFocusComplete(mins);
       if (mounted) {
-        showGoldenToast(context, "🍅 完成 $mins 分钟专注！", "辛苦啦，起来喝口水、远眺放松一下眼睛吧~");
+        showGoldenToast(context, "完成 $mins 分钟专注！", "辛苦啦，起来喝口水、远眺放松一下眼睛吧~");
       }
       await Future.delayed(const Duration(milliseconds: 450));
       if (!mounted) return;
@@ -375,7 +513,7 @@ class _PomodoroPageState extends State<PomodoroPage>
       }
     } else {
       if (mounted) {
-        showGoldenToast(context, "✨ 休息结束", "能量已回满，随时开启下一轮专注！");
+        showGoldenToast(context, "休息结束", "能量已回满，随时开启下一轮专注！");
       }
       await Future.delayed(const Duration(milliseconds: 450));
       if (!mounted) return;
@@ -438,6 +576,41 @@ class _PomodoroPageState extends State<PomodoroPage>
     }
   }
 
+  void _triggerReversePomodoroEasterEgg() {
+    if (!mounted) return;
+    final now = DateTime.now();
+    // 冷却 6 秒且当前无正在飘落的彩带时才允许再次触发，防止反复滚动导致彩带重置悬空
+    if (_confettiEntry != null ||
+        (_lastEasterEggAt != null &&
+            now.difference(_lastEasterEggAt!) < const Duration(seconds: 6))) {
+      return;
+    }
+    _lastEasterEggAt = now;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+
+    unawaited(() async {
+      await HapticFeedback.lightImpact();
+      await Future.delayed(const Duration(milliseconds: 90));
+      await HapticFeedback.mediumImpact();
+    }());
+
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _ConfettiRibbonOverlay(
+        onComplete: () {
+          if (_confettiEntry == entry) {
+            entry.remove();
+            _confettiEntry = null;
+          }
+        },
+      ),
+    );
+    _confettiEntry = entry;
+    overlay.insert(entry);
+    showGoldenToast(context, "纪念日快乐", "要不先休息25分钟过个纪念日？");
+  }
+
   void _applyDurations(int focusMins, int restMins) {
     final nf = focusMins.clamp(1, 180);
     final nr = restMins.clamp(1, 60);
@@ -452,14 +625,26 @@ class _PomodoroPageState extends State<PomodoroPage>
     } else {
       setState(() {});
     }
-  }
 
-  void _adjustDuration(int dFocus, int dRest) {
-    HapticFeedback.selectionClick();
-    _applyDurations(
-      widget.settings.pomodoroFocusMins + dFocus,
-      widget.settings.pomodoroRestMins + dRest,
-    );
+    // 彩蛋：专注 3 分钟 + 休息 25 分钟，停留满 2 秒后触发彩带，避免快速滑过误触
+    final isEgg = nf == 3 && nr == 25;
+    if (isEgg) {
+      if (!_easterEggActive && _easterEggDelayTimer == null) {
+        _easterEggDelayTimer = Timer(const Duration(seconds: 2), () {
+          _easterEggDelayTimer = null;
+          if (!mounted) return;
+          if (widget.settings.pomodoroFocusMins == 3 &&
+              widget.settings.pomodoroRestMins == 25) {
+            _easterEggActive = true;
+            _triggerReversePomodoroEasterEgg();
+          }
+        });
+      }
+    } else {
+      _easterEggDelayTimer?.cancel();
+      _easterEggDelayTimer = null;
+      _easterEggActive = false;
+    }
   }
 
   Future<void> _showDurationInputDialog({required bool isFocus}) async {
@@ -559,62 +744,92 @@ class _PomodoroPageState extends State<PomodoroPage>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final accent = _isRestPhase
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+        : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7));
 
     return ListView(
+      physics: _wheelTouching
+          ? const NeverScrollableScrollPhysics()
+          : const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
-        AnimatedSize(
-          duration: const Duration(milliseconds: 340),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: _isRunning
-              ? const SizedBox(width: double.infinity, height: 0)
-              : Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: StaggeredEntrance(
-              index: 0,
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: StaggeredEntrance(
+            index: 0,
+            child: Listener(
+              onPointerDown: (_) {
+                if (!_isRunning && !_wheelTouching) {
+                  setState(() => _wheelTouching = true);
+                }
+              },
+              onPointerUp: (_) {
+                if (_wheelTouching) {
+                  setState(() => _wheelTouching = false);
+                }
+              },
+              onPointerCancel: (_) {
+                if (_wheelTouching) {
+                  setState(() => _wheelTouching = false);
+                }
+              },
               child: GlassCard(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _stepper(
-                          label: "专注",
-                          val: widget.settings.pomodoroFocusMins,
-                          onMinus: () => _adjustDuration(-5, 0),
-                          onPlus: () => _adjustDuration(5, 0),
-                          onTapValue: () =>
-                              _showDurationInputDialog(isFocus: true),
-                        ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _DurationWheelPicker(
+                      label: "专注",
+                      val: widget.settings.pomodoroFocusMins,
+                      minVal: 1,
+                      maxVal: 180,
+                      isRest: false,
+                      isRunning: _isRunning,
+                      focusAnim: _wheelFocusAnim,
+                      onChanged: (mins) => _applyDurations(
+                        mins,
+                        widget.settings.pomodoroRestMins,
                       ),
+                      onTapCenter: () => _showDurationInputDialog(isFocus: true),
                     ),
-                    Container(
-                      width: 1,
-                      height: 24,
-                      margin: const EdgeInsets.symmetric(horizontal: 6),
-                      color: (isDark ? Colors.white : Colors.black)
-                          .withValues(alpha: 0.10),
-                    ),
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _stepper(
-                          label: "休息",
-                          val: widget.settings.pomodoroRestMins,
-                          onMinus: () => _adjustDuration(0, -1),
-                          onPlus: () => _adjustDuration(0, 1),
-                          onTapValue: () =>
-                              _showDurationInputDialog(isFocus: false),
+                  ),
+                  AnimatedBuilder(
+                    animation: _wheelFocusAnim,
+                    builder: (context, _) {
+                      final opacity = 1.0 - 0.65 * _wheelFocusAnim.value;
+                      return Opacity(
+                        opacity: opacity,
+                        child: Container(
+                          width: 1,
+                          height: 36,
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                          color: (isDark ? Colors.white : Colors.black)
+                              .withValues(alpha: 0.10),
                         ),
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: _DurationWheelPicker(
+                      label: "休息",
+                      val: widget.settings.pomodoroRestMins,
+                      minVal: 1,
+                      maxVal: 60,
+                      isRest: true,
+                      isRunning: _isRunning,
+                      focusAnim: _wheelFocusAnim,
+                      onChanged: (mins) => _applyDurations(
+                        widget.settings.pomodoroFocusMins,
+                        mins,
                       ),
+                      onTapCenter: () =>
+                          _showDurationInputDialog(isFocus: false),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
             ),
           ),
         ),
@@ -686,89 +901,119 @@ class _PomodoroPageState extends State<PomodoroPage>
                     ],
                   ),
                 const SizedBox(height: 20),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  runSpacing: 10,
-                  children: [
-                    SpringPressWrapper(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        transitionBuilder: (child, anim) => ScaleTransition(
-                          scale: Tween<double>(begin: 0.92, end: 1.0).animate(
-                            CurvedAnimation(
-                              parent: anim,
-                              curve: Curves.easeOutCubic,
-                            ),
-                          ),
-                          child: FadeTransition(opacity: anim, child: child),
-                        ),
-                        child: SciFiButton(
-                          key: ValueKey<String>("$_isRunning-$_isRestPhase"),
-                          text: _isRunning
-                              ? "暂停"
-                              : (_isRestPhase ? "开始休息" : "开始专注"),
-                          icon: _isRunning
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          isPrimary: true,
-                          onPressed: _toggleStartPause,
-                        ),
-                      ),
-                    ),
-                    SpringPressWrapper(
-                      child: AnimatedRotation(
-                        turns: _resetIconTurns,
-                        duration: const Duration(milliseconds: 520),
-                        curve: Curves.easeOutCubic,
-                        child: SciFiButton(
-                          text: "重置计时",
-                          icon: Icons.refresh_rounded,
-                          onPressed: _resetTimer,
-                        ),
-                      ),
-                    ),
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutCubic,
-                      child: _isRunning
-                          ? SpringPressWrapper(
-                        onTap: _enterFullscreenZen,
-                        child: Container(
-                          height: 38,
-                          padding:
-                          const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(
-                                alpha: isDark ? 0.16 : 0.10),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: accent.withValues(alpha: 0.42),
-                              width: 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.fullscreen_rounded,
-                                  size: 18, color: accent),
-                              const SizedBox(width: 4),
-                              Text(
-                                "全屏",
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: accent,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SpringPressWrapper(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 114),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            transitionBuilder: (child, anim) => ScaleTransition(
+                              scale: Tween<double>(begin: 0.96, end: 1.0)
+                                  .animate(
+                                CurvedAnimation(
+                                  parent: anim,
+                                  curve: Curves.easeOutCubic,
                                 ),
                               ),
-                            ],
+                              child: FadeTransition(opacity: anim, child: child),
+                            ),
+                            child: SizedBox(
+                              key: ValueKey<String>(
+                                "$_isRunning-$_isRestPhase",
+                              ),
+                              width: 114,
+                              child: SciFiButton(
+                                text: _isRunning
+                                    ? "暂停"
+                                    : (_isRestPhase ? "开始休息" : "开始专注"),
+                                icon: _isRunning
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                isPrimary: true,
+                                onPressed: _toggleStartPause,
+                              ),
+                            ),
                           ),
                         ),
-                      )
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
+                      ),
+                      const SizedBox(width: 10),
+                      SpringPressWrapper(
+                        child: AnimatedRotation(
+                          turns: _resetIconTurns,
+                          duration: const Duration(milliseconds: 520),
+                          curve: Curves.easeOutCubic,
+                          child: SciFiButton(
+                            text: "重置计时",
+                            icon: Icons.refresh_rounded,
+                            onPressed: _resetTimer,
+                          ),
+                        ),
+                      ),
+                      // 全屏按钮：与顶部滚轮共享 _wheelFocusAnim，水平平滑展开 + 淡入 + 轻微缩放
+                      SizeTransition(
+                        sizeFactor: _wheelFocusAnim,
+                        axis: Axis.horizontal,
+                        axisAlignment: -1.0,
+                        child: FadeTransition(
+                          opacity: _wheelFocusAnim,
+                          child: ScaleTransition(
+                            scale: Tween<double>(begin: 0.86, end: 1.0).animate(
+                              _wheelFocusAnim,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 10),
+                              child: IgnorePointer(
+                                ignoring: !_isRunning,
+                                child: SpringPressWrapper(
+                                  onTap: _enterFullscreenZen,
+                                  child: Container(
+                                    height: 38,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(
+                                        alpha: isDark ? 0.16 : 0.10,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: accent.withValues(alpha: 0.42),
+                                        width: 1.0,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.fullscreen_rounded,
+                                          size: 18,
+                                          color: accent,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          "全屏",
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: accent,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 260),
@@ -809,108 +1054,390 @@ class _PomodoroPageState extends State<PomodoroPage>
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         StaggeredEntrance(
           index: 2,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: IconButton(
-              tooltip: "番茄专注设置",
-              onPressed: () =>
-                  showPomodoroSettingsSheet(context, widget.settings),
-              icon: Icon(
-                Icons.tune_rounded,
-                size: 21,
-                color: (isDark ? Colors.white : const Color(0xFF0F172A))
-                    .withValues(alpha: 0.62),
+          child: Row(
+            children: [
+              // 极简今日专注轻统计微胶囊
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 360),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                          .withValues(alpha: isDark ? 0.055 : 0.04),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                            .withValues(alpha: isDark ? 0.09 : 0.07),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 14,
+                          color: accent.withValues(alpha: 0.88),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 260),
+                            child: Text(
+                              "今日 ${widget.settings.todayFocusCount} 轮 · 累计 ${widget.settings.totalFocusMinutes} 分钟",
+                              key: ValueKey<String>(
+                                "${widget.settings.todayFocusCount}-${widget.settings.totalFocusMinutes}",
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: (isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A))
+                                    .withValues(alpha: 0.68),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              SpringPressWrapper(
+                pressedScale: 0.90,
+                onTap: () => showPomodoroSettingsSheet(context, widget.settings),
+                child: Tooltip(
+                  message: "番茄专注设置",
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                          .withValues(alpha: isDark ? 0.055 : 0.04),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                            .withValues(alpha: isDark ? 0.09 : 0.07),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.tune_rounded,
+                      size: 18,
+                      color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                          .withValues(alpha: 0.68),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _stepper({
-    required String label,
-    required int val,
-    required VoidCallback onMinus,
-    required VoidCallback onPlus,
-    required VoidCallback onTapValue,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+}
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-        const SizedBox(width: 6),
-        SpringPressWrapper(
-          pressedScale: 0.88,
-          onTap: onMinus,
-          child: Container(
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: const Icon(Icons.remove, size: 15),
-          ),
-        ),
-        const SizedBox(width: 5),
-        SpringPressWrapper(
-          pressedScale: 0.94,
-          onTap: onTapValue,
-          child: Container(
-            width: 72,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: isDark ? 0.12 : 0.07),
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(
-                color: accent.withValues(alpha: 0.35),
-                width: 1.0,
+/// 时间选择器风格的上下滚轮时长控件：
+/// - 待机/暂停（t == 0）：原生上下滚轮，所见即所得，点击中央可自定义输入。
+/// - 开始专注（t > 0）：滚轮上下候选项渐隐，中央选中数字缓慢放大并融入主题色。
+/// 两个滚轮共享父级 [focusAnim]，确保缩放与渐隐严格同步。
+class _DurationWheelPicker extends StatefulWidget {
+  final String label;
+  final int val;
+  final int minVal;
+  final int maxVal;
+  final bool isRest;
+  final bool isRunning;
+  final Animation<double> focusAnim;
+  final ValueChanged<int> onChanged;
+  final VoidCallback onTapCenter;
+
+  const _DurationWheelPicker({
+    required this.label,
+    required this.val,
+    required this.minVal,
+    required this.maxVal,
+    required this.isRest,
+    required this.isRunning,
+    required this.focusAnim,
+    required this.onChanged,
+    required this.onTapCenter,
+  });
+
+  @override
+  State<_DurationWheelPicker> createState() => _DurationWheelPickerState();
+}
+
+class _DurationWheelPickerState extends State<_DurationWheelPicker> {
+  static const double _itemExtent = 30.0;
+  static const double _wheelHeight = 92.0;
+
+  late final FixedExtentScrollController _scrollCtrl;
+  bool _isProgrammaticJump = false;
+
+  int get _itemCount => widget.maxVal - widget.minVal + 1;
+
+  int _indexForVal(int v) => (v - widget.minVal).clamp(0, _itemCount - 1);
+
+  void _syncWheelNow() {
+    if (!mounted || !_scrollCtrl.hasClients) return;
+    final targetIndex = _indexForVal(widget.val);
+    if (_scrollCtrl.selectedItem != targetIndex) {
+      _isProgrammaticJump = true;
+      _scrollCtrl.jumpToItem(targetIndex);
+      _isProgrammaticJump = false;
+    }
+  }
+
+  void _scheduleSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncWheelNow());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl = FixedExtentScrollController(
+      initialItem: _indexForVal(widget.val),
+    );
+    _scheduleSync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DurationWheelPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isRunning != oldWidget.isRunning && !widget.isRunning) {
+      _scheduleSync();
+    } else if (widget.val != oldWidget.val) {
+      // 仅当滚轮确实与外部新值不一致时同步（例如自定义弹窗改值）
+      if (_scrollCtrl.hasClients &&
+          _scrollCtrl.selectedItem != _indexForVal(widget.val)) {
+        _scheduleSync();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = widget.isRest
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+        : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7));
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    return AnimatedBuilder(
+      animation: widget.focusAnim,
+      builder: (context, _) {
+        final t = widget.focusAnim.value;
+        final wheelVisibleAlpha = (1.0 - t).clamp(0.0, 1.0);
+        final selectedScale = 1.0 + 0.24 * t;
+        final pillAlpha = (1.0 - t).clamp(0.0, 1.0);
+        final labelColor = textColor.withValues(alpha: 0.90 - 0.22 * t);
+        final numColor = Color.lerp(textColor, accent, 0.35 * t)!;
+        final showHeroOverlay = t > 0.001;
+
+        return SizedBox(
+          height: _wheelHeight,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // 左侧类别标签
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 1.0 - 0.25 * t),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: labelColor,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              transitionBuilder: (child, anim) =>
-                  ScaleTransition(scale: anim, child: child),
-              child: Text(
-                "$val 分钟",
-                key: ValueKey<int>(val),
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              const SizedBox(width: 4),
+              // 中间滚轮区域（加宽可拖动热区）
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: !widget.isRunning ? widget.onTapCenter : null,
+                child: SizedBox(
+                  width: 56,
+                  height: _wheelHeight,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // 选中行淡色胶囊底（始终保持在 Stack 固定槽位，避免条件增删导致下方滚轮被 Flutter 重建）
+                      IgnorePointer(
+                        child: Opacity(
+                          opacity: pillAlpha,
+                          child: Container(
+                            height: _itemExtent,
+                            width: 48,
+                            decoration: BoxDecoration(
+                              color: accent.withValues(
+                                alpha: isDark ? 0.14 : 0.10,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: accent.withValues(
+                                  alpha: isDark ? 0.30 : 0.22,
+                                ),
+                                width: 0.85,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 上下滚轮（固定槽位 + ValueKey，彻底杜绝动画过程中被重建重置到 initialItem）
+                      IgnorePointer(
+                        key: const ValueKey<String>('duration_wheel_layer'),
+                        ignoring: widget.isRunning || t > 0.15,
+                        child: Opacity(
+                          opacity: wheelVisibleAlpha,
+                          child: ShaderMask(
+                            shaderCallback: (bounds) => LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: showHeroOverlay
+                                  ? const [
+                                      Colors.transparent,
+                                      Colors.white,
+                                      Colors.transparent,
+                                      Colors.transparent,
+                                      Colors.white,
+                                      Colors.transparent,
+                                    ]
+                                  : const [
+                                      Colors.transparent,
+                                      Colors.white,
+                                      Colors.white,
+                                      Colors.transparent,
+                                    ],
+                              stops: showHeroOverlay
+                                  ? const [0.0, 0.20, 0.34, 0.66, 0.80, 1.0]
+                                  : const [0.0, 0.28, 0.72, 1.0],
+                            ).createShader(bounds),
+                            blendMode: BlendMode.dstIn,
+                            child: ListWheelScrollView.useDelegate(
+                              controller: _scrollCtrl,
+                              itemExtent: _itemExtent,
+                              perspective: 0.004,
+                              diameterRatio: 1.5,
+                              physics: const FixedExtentScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              onSelectedItemChanged: (idx) {
+                                if (widget.isRunning || _isProgrammaticJump) {
+                                  return;
+                                }
+                                final nextVal = widget.minVal + idx;
+                                if (nextVal == widget.val) return;
+                                HapticFeedback.selectionClick();
+                                widget.onChanged(nextVal);
+                              },
+                              childDelegate: ListWheelChildBuilderDelegate(
+                                childCount: _itemCount,
+                                builder: (ctx, idx) {
+                                  final numVal = widget.minVal + idx;
+                                  final isSelected = numVal == widget.val;
+                                  return Center(
+                                    child: Text(
+                                      "$numVal",
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: isSelected ? 17 : 13.5,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w800
+                                            : FontWeight.w500,
+                                        color: textColor.withValues(
+                                          alpha: isSelected ? 0.96 : 0.44,
+                                        ),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 仅在专注动画期间显示上层放大数字（不拦截任何拖动）
+                      if (showHeroOverlay)
+                        IgnorePointer(
+                          child: Container(
+                            width: 48,
+                            height: _itemExtent,
+                            alignment: Alignment.center,
+                            child: Transform.scale(
+                              scale: selectedScale,
+                              child: Text(
+                                "${widget.val}",
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: numColor,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 2),
+              Text(
+                "分钟",
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: textColor.withValues(alpha: 0.56 - 0.14 * t),
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(width: 5),
-        SpringPressWrapper(
-          pressedScale: 0.88,
-          onTap: onPlus,
-          child: Container(
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: const Icon(Icons.add, size: 15),
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -952,6 +1479,8 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
   late bool _isZenDark = widget.initialDark;
   bool _controlsBright = true;
   Timer? _dimTimer;
+  double _dragOffsetY = 0.0;
+  bool _isSwipingDown = false;
 
   late final AnimationController _zenPulseCtrl = AnimationController(
     vsync: this,
@@ -1061,13 +1590,16 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
 
   Widget _buildPillButton({
     required bool isDark,
+    required bool isRest,
     required IconData icon,
     required String label,
     required VoidCallback onTap,
     Color? iconColor,
     bool emphasize = false,
   }) {
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final accent = isRest
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+        : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7));
     final fgColor = emphasize
         ? accent
         : (isDark
@@ -1122,6 +1654,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
     return [
       _buildPillButton(
         isDark: isDark,
+        isRest: isRest,
         icon: isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded,
         label: isRunning ? "暂停" : (isRest ? "开始休息" : "继续"),
         emphasize: !isRunning,
@@ -1132,6 +1665,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
       ),
       _buildPillButton(
         isDark: isDark,
+        isRest: isRest,
         icon: Icons.refresh_rounded,
         label: "重置",
         onTap: () {
@@ -1141,6 +1675,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
       ),
       _buildPillButton(
         isDark: isDark,
+        isRest: isRest,
         icon: isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
         iconColor: isDark ? const Color(0xFFFBBF24) : const Color(0xFF334155),
         label: isDark ? "日间" : "黑夜",
@@ -1148,6 +1683,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
       ),
       _buildPillButton(
         isDark: isDark,
+        isRest: isRest,
         icon: Icons.fullscreen_exit_rounded,
         label: "退出",
         onTap: () {
@@ -1165,7 +1701,7 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
     final isLandscape = screenSize.width > screenSize.height;
     final isRest = widget.getIsRestPhase();
     final ambientColor = isRest
-        ? const Color(0xFFA78BFA)
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
         : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7));
 
     return PopScope(
@@ -1180,7 +1716,41 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
           body: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _wakeControls,
-            child: Stack(
+            onVerticalDragStart: (_) {
+              _isSwipingDown = true;
+            },
+            onVerticalDragUpdate: (details) {
+              if (!_isSwipingDown) return;
+              final next = (_dragOffsetY + details.delta.dy).clamp(0.0, 220.0);
+              if (next != _dragOffsetY) {
+                setState(() => _dragOffsetY = next);
+              }
+            },
+            onVerticalDragEnd: (details) {
+              _isSwipingDown = false;
+              final velocity = details.primaryVelocity ?? 0.0;
+              if (_dragOffsetY > 92 || velocity > 520) {
+                HapticFeedback.selectionClick();
+                Navigator.of(context).maybePop();
+              } else if (_dragOffsetY != 0.0) {
+                setState(() => _dragOffsetY = 0.0);
+              }
+            },
+            onVerticalDragCancel: () {
+              _isSwipingDown = false;
+              if (_dragOffsetY != 0.0) {
+                setState(() => _dragOffsetY = 0.0);
+              }
+            },
+            child: AnimatedContainer(
+              duration: _isSwipingDown
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              transform: Matrix4.translationValues(0.0, _dragOffsetY, 0.0),
+              child: Opacity(
+                opacity: (1.0 - _dragOffsetY / 420.0).clamp(0.45, 1.0),
+                child: Stack(
               children: [
                 Positioned.fill(
                   child: AnimatedBuilder(
@@ -1212,7 +1782,33 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                   ),
                 ),
                 SafeArea(
-                  child: ValueListenableBuilder<int>(
+                  child: Stack(
+                    children: [
+                      // 顶部轻盈下滑提示条（随控制栏自动淡暗）
+                      Positioned(
+                        top: 10,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 450),
+                            opacity: _controlsBright ? 0.36 : 0.12,
+                            child: Center(
+                              child: Container(
+                                width: 38,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      ValueListenableBuilder<int>(
                     valueListenable: widget.tickNotifier,
                     builder: (context, _, __) {
                       final isRunning = widget.getIsRunning();
@@ -1236,19 +1832,28 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                                     );
                                     final dialDiameter =
                                     maxDial.clamp(210.0, 326.0);
-                                    return _ChronographDialView(
-                                      remainSecs: widget.getRemainSecs(),
-                                      totalSecs: widget.getTotalSecs(),
-                                      isRunning: isRunning,
-                                      isRestPhase: isRestPhase,
-                                      targetTimeText: widget.getTargetTimeText(),
-                                      pulseAnim: _zenPulseAnim,
-                                      auroraCtrl: _zenAuroraCtrl,
-                                      rippleCtrl: widget.rippleCtrl,
-                                      handAnim: _zenHandAnim,
-                                      dialDiameter: dialDiameter,
-                                      overrideDark: isDark,
-                                      isZenFullscreen: true,
+                                    return GestureDetector(
+                                      behavior: HitTestBehavior.translucent,
+                                      onDoubleTap: () async {
+                                        _wakeControls();
+                                        await widget.onToggleStartPause();
+                                        if (mounted) setState(() {});
+                                      },
+                                      child: _ChronographDialView(
+                                        remainSecs: widget.getRemainSecs(),
+                                        totalSecs: widget.getTotalSecs(),
+                                        isRunning: isRunning,
+                                        isRestPhase: isRestPhase,
+                                        targetTimeText:
+                                            widget.getTargetTimeText(),
+                                        pulseAnim: _zenPulseAnim,
+                                        auroraCtrl: _zenAuroraCtrl,
+                                        rippleCtrl: widget.rippleCtrl,
+                                        handAnim: _zenHandAnim,
+                                        dialDiameter: dialDiameter,
+                                        overrideDark: isDark,
+                                        isZenFullscreen: true,
+                                      ),
                                     );
                                   },
                                 ),
@@ -1286,19 +1891,28 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                                   );
                                   final dialDiameter =
                                   maxDial.clamp(236.0, 326.0);
-                                  return _ChronographDialView(
-                                    remainSecs: widget.getRemainSecs(),
-                                    totalSecs: widget.getTotalSecs(),
-                                    isRunning: isRunning,
-                                    isRestPhase: isRestPhase,
-                                    targetTimeText: widget.getTargetTimeText(),
-                                    pulseAnim: _zenPulseAnim,
-                                    auroraCtrl: _zenAuroraCtrl,
-                                    rippleCtrl: widget.rippleCtrl,
-                                    handAnim: _zenHandAnim,
-                                    dialDiameter: dialDiameter,
-                                    overrideDark: isDark,
-                                    isZenFullscreen: true,
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onDoubleTap: () async {
+                                      _wakeControls();
+                                      await widget.onToggleStartPause();
+                                      if (mounted) setState(() {});
+                                    },
+                                    child: _ChronographDialView(
+                                      remainSecs: widget.getRemainSecs(),
+                                      totalSecs: widget.getTotalSecs(),
+                                      isRunning: isRunning,
+                                      isRestPhase: isRestPhase,
+                                      targetTimeText:
+                                          widget.getTargetTimeText(),
+                                      pulseAnim: _zenPulseAnim,
+                                      auroraCtrl: _zenAuroraCtrl,
+                                      rippleCtrl: widget.rippleCtrl,
+                                      handAnim: _zenHandAnim,
+                                      dialDiameter: dialDiameter,
+                                      overrideDark: isDark,
+                                      isZenFullscreen: true,
+                                    ),
                                   );
                                 },
                               ),
@@ -1321,8 +1935,12 @@ class _ZenFullscreenOverlayState extends State<_ZenFullscreenOverlay>
                       );
                     },
                   ),
+                    ],
+                  ),
                 ),
               ],
+            ),
+              ),
             ),
           ),
         ),
@@ -1374,7 +1992,7 @@ class _ChronographDialView extends StatelessWidget {
     final progress = (remainSecs / math.max(1, totalSecs)).clamp(0.0, 1.0);
     final sweepDeg = ((totalSecs - remainSecs) % 60.0) * 6.0;
     final accentColor = isRestPhase
-        ? const Color(0xFFA78BFA)
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
         : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7));
 
     final targetFontSize = (mm.length >= 3 ? 31.0 : 38.0) * scaleFactor;
@@ -1464,11 +2082,11 @@ class _ChronographDialView extends StatelessWidget {
                       gradient: SweepGradient(
                         colors: isRestPhase
                             ? [
-                          const Color(0xFFA78BFA).withValues(alpha: 0.0),
-                          const Color(0xFFA78BFA)
+                          const Color(0xFF34D399).withValues(alpha: 0.0),
+                          const Color(0xFF34D399)
                               .withValues(alpha: 0.28 + p * 0.14),
-                          const Color(0xFFF472B6).withValues(alpha: 0.18),
-                          const Color(0xFFA78BFA).withValues(alpha: 0.0),
+                          const Color(0xFF2DD4BF).withValues(alpha: 0.18),
+                          const Color(0xFF34D399).withValues(alpha: 0.0),
                         ]
                             : [
                           accentColor.withValues(alpha: 0.0),
@@ -1698,10 +2316,12 @@ class _ChronographPainter extends CustomPainter {
     final rTrack = rOuter - 20;
     final rInner = rOuter - 35;
 
-    final primaryColor =
-    isRest ? const Color(0xFFA78BFA) : const Color(0xFF0284C7);
-    final brightColor =
-    isRest ? const Color(0xFFDDD6FE) : const Color(0xFF38BDF8);
+    final primaryColor = isRest
+        ? (dark ? const Color(0xFF10B981) : const Color(0xFF059669))
+        : const Color(0xFF0284C7);
+    final brightColor = isRest
+        ? (dark ? const Color(0xFF6EE7B7) : const Color(0xFF34D399))
+        : const Color(0xFF38BDF8);
     final outerRect = Rect.fromCircle(center: center, radius: rOuter);
 
     final dialBgShader = RadialGradient(
@@ -1989,10 +2609,10 @@ class _ChronographPainter extends CustomPainter {
     final alpha = t.clamp(0.0, 1.0);
 
     final pointerColor = isRest
-        ? const Color(0xFFF472B6)
+        ? (dark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488))
         : (dark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B));
     final tipGlowColor = isRest
-        ? const Color(0xFFFCE7F3)
+        ? (dark ? const Color(0xFFCCFBF1) : const Color(0xFFA7F3D0))
         : (dark ? const Color(0xFFFEF08A) : const Color(0xFFFDE68A));
 
     final breatheArc = 60.0 + pulseValue * 12.0;
@@ -2096,4 +2716,180 @@ class _ChronographPainter extends CustomPainter {
           old.isRest != isRest ||
           old.isRunning != isRunning ||
           old.dark != dark;
+}
+
+/// 隐藏彩蛋：从屏幕顶部柔和飘落的彩色丝带纸屑（3.8 秒自动清理，零后台开销）
+class _ConfettiRibbonOverlay extends StatefulWidget {
+  final VoidCallback onComplete;
+
+  const _ConfettiRibbonOverlay({required this.onComplete});
+
+  @override
+  State<_ConfettiRibbonOverlay> createState() => _ConfettiRibbonOverlayState();
+}
+
+class _ConfettiRibbonOverlayState extends State<_ConfettiRibbonOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3800),
+  );
+  late final List<_RibbonParticle> _particles;
+
+  @override
+  void initState() {
+    super.initState();
+    final rng = math.Random();
+    const palette = [
+      Color(0xFF38BDF8), // 天青蓝
+      Color(0xFF34D399), // 翡翠绿
+      Color(0xFFFB7185), // 珊瑚粉
+      Color(0xFFFBBF24), // 暖琥珀
+      Color(0xFFA78BFA), // 淡紫罗兰
+      Color(0xFFF8FAFC), // 珍珠白
+    ];
+    _particles = List.generate(52, (i) {
+      return _RibbonParticle(
+        xFrac: rng.nextDouble(),
+        delay: rng.nextDouble() * 0.28,
+        speed: 0.72 + rng.nextDouble() * 0.62,
+        width: 5.5 + rng.nextDouble() * 5.0,
+        height: 14.0 + rng.nextDouble() * 14.0,
+        swayAmp: 14.0 + rng.nextDouble() * 28.0,
+        swayFreq: 2.0 + rng.nextDouble() * 3.0,
+        phase: rng.nextDouble() * math.pi * 2,
+        spinSpeed: (rng.nextBool() ? 1 : -1) * (4.0 + rng.nextDouble() * 6.0),
+        tiltAngle: (rng.nextDouble() - 0.5) * 0.9,
+        color: palette[i % palette.length],
+        isDiamond: i % 5 == 0,
+      );
+    });
+    _ctrl.forward().whenComplete(() {
+      if (mounted) widget.onComplete();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) => CustomPaint(
+            painter: _ConfettiRibbonPainter(
+              progress: _ctrl.value,
+              particles: _particles,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RibbonParticle {
+  final double xFrac;
+  final double delay;
+  final double speed;
+  final double width;
+  final double height;
+  final double swayAmp;
+  final double swayFreq;
+  final double phase;
+  final double spinSpeed;
+  final double tiltAngle;
+  final Color color;
+  final bool isDiamond;
+
+  const _RibbonParticle({
+    required this.xFrac,
+    required this.delay,
+    required this.speed,
+    required this.width,
+    required this.height,
+    required this.swayAmp,
+    required this.swayFreq,
+    required this.phase,
+    required this.spinSpeed,
+    required this.tiltAngle,
+    required this.color,
+    required this.isDiamond,
+  });
+}
+
+class _ConfettiRibbonPainter extends CustomPainter {
+  final double progress;
+  final List<_RibbonParticle> particles;
+
+  _ConfettiRibbonPainter({
+    required this.progress,
+    required this.particles,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final globalFade = progress > 0.78
+        ? ((1.0 - progress) / 0.22).clamp(0.0, 1.0)
+        : 1.0;
+    if (globalFade <= 0.01) return;
+
+    final paint = Paint()..style = PaintingStyle.fill;
+
+    for (final p in particles) {
+      final localT = ((progress - p.delay) / (1.0 - p.delay)).clamp(0.0, 1.0);
+      if (localT <= 0.0) continue;
+
+      final easeT = localT * (1.0 + 0.12 * math.sin(localT * math.pi));
+      final y = -36.0 + easeT * (size.height * 0.92 + 72.0) * p.speed;
+      if (y > size.height + 40.0) continue;
+
+      final sway = math.sin(localT * math.pi * p.swayFreq + p.phase) * p.swayAmp;
+      final x = p.xFrac * size.width + sway;
+      final flip = math.cos(localT * math.pi * p.spinSpeed + p.phase);
+      final fadeIn = (localT * 6.0).clamp(0.0, 1.0);
+      final alpha = (fadeIn * globalFade * 0.90).clamp(0.0, 1.0);
+
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(
+        p.tiltAngle + math.sin(localT * math.pi * 2.5 + p.phase) * 0.65,
+      );
+
+      paint.color = p.color.withValues(alpha: alpha);
+
+      if (p.isDiamond) {
+        final r = p.width * 0.95;
+        final path = Path()
+          ..moveTo(0, -r)
+          ..lineTo(r * flip.abs().clamp(0.2, 1.0), 0)
+          ..lineTo(0, r)
+          ..lineTo(-r * flip.abs().clamp(0.2, 1.0), 0)
+          ..close();
+        canvas.drawPath(path, paint);
+      } else {
+        // 微微弯曲飘动的彩色丝带
+        final w = (p.width * flip.abs()).clamp(1.6, p.width);
+        final h = p.height;
+        final curve = math.sin(localT * math.pi * 5.0 + p.phase) * 3.2;
+        final ribbon = Path()
+          ..moveTo(-w / 2, -h / 2)
+          ..quadraticBezierTo(curve, 0, -w / 2 + curve * 0.4, h / 2)
+          ..lineTo(w / 2 + curve * 0.4, h / 2)
+          ..quadraticBezierTo(w + curve, 0, w / 2, -h / 2)
+          ..close();
+        canvas.drawPath(ribbon, paint);
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConfettiRibbonPainter old) =>
+      old.progress != progress;
 }

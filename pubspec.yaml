@@ -2,7 +2,7 @@ name: aegis_public
 description: "A dual-space productivity & companion app built with Flutter."
 publish_to: 'none'
 
-version: 1.0.0-beta.6+25
+version: 1.0.0-beta.7+26
 
 environment:
   sdk: ^3.14.2
@@ -32,6 +32,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   permission_handler: ^11.3.1
+  geolocator: ^14.0.1
 
 dev_dependencies:
   flutter_test:

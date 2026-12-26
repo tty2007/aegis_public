@@ -92,6 +92,7 @@ class AppSettings extends ChangeNotifier {
   bool pomodoroSound = true;
   bool pomodoroVibrate = true;
   bool fullscreenAutoDark = false;
+  bool pomodoroSyncStatus = true;
 
   // 同步与通知设置
   bool notifyPartnerTodoDone = true;
@@ -243,6 +244,7 @@ class AppSettings extends ChangeNotifier {
     pomodoroSound = _prefs.getBool("aegis_pomodoro_sound") ?? true;
     pomodoroVibrate = _prefs.getBool("aegis_pomodoro_vibrate") ?? true;
     fullscreenAutoDark = _prefs.getBool("aegis_fullscreen_auto_dark") ?? false;
+    pomodoroSyncStatus = _prefs.getBool("aegis_pomodoro_sync_status") ?? true;
 
     notifyPartnerTodoDone = _prefs.getBool("aegis_notify_partner_todo") ?? true;
     notifyPartnerScheduleChange =
@@ -566,6 +568,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> setFullscreenAutoDark(bool v) async {
     fullscreenAutoDark = v;
     await _prefs.setBool("aegis_fullscreen_auto_dark", v);
+    notifyListeners();
+  }
+
+  Future<void> setPomodoroSyncStatus(bool v) async {
+    pomodoroSyncStatus = v;
+    await _prefs.setBool("aegis_pomodoro_sync_status", v);
     notifyListeners();
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -72,18 +73,13 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
     with TickerProviderStateMixin {
   late final AnimationController _enterCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 380),
-    reverseDuration: const Duration(milliseconds: 240),
+    duration: const Duration(milliseconds: 300),
+    reverseDuration: const Duration(milliseconds: 210),
   );
 
   late final AnimationController _progressCtrl = AnimationController(
     vsync: this,
     duration: widget.duration,
-  );
-
-  late final AnimationController _shimmerCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
   );
 
   bool _isClosing = false;
@@ -92,7 +88,6 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
   void initState() {
     super.initState();
     _enterCtrl.forward();
-    _shimmerCtrl.forward();
     _progressCtrl.forward().whenComplete(() {
       if (mounted && !_isClosing) {
         _dismiss();
@@ -113,7 +108,6 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
   void dispose() {
     _enterCtrl.dispose();
     _progressCtrl.dispose();
-    _shimmerCtrl.dispose();
     super.dispose();
   }
 
@@ -123,66 +117,60 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
     final topPadding = MediaQuery.paddingOf(context).top;
     final screenWidth = MediaQuery.sizeOf(context).width;
 
-    // 1. 失败/异常类提示优先级最高，统一醒目珊瑚红
+    // 失败/异常类提示统一使用柔和珊瑚红
     final isError = widget.title.contains("失败") ||
         widget.title.contains("异常") ||
         widget.title.contains("缺少");
 
-    late final Color primaryAccent;
-    late final Color secondaryAccent;
-    late final Color bgColor;
+    late final Color accentColor;
     late final IconData leadingIcon;
 
     if (isError) {
-      primaryAccent = const Color(0xFFEF4444);
-      secondaryAccent = const Color(0xFFFB7185);
-      bgColor = isDark ? const Color(0xFF2A161D) : const Color(0xFFFFF5F5);
-      leadingIcon = Icons.priority_high_rounded;
+      accentColor = isDark ? const Color(0xFFFB7185) : const Color(0xFFE11D48);
+      leadingIcon = Icons.error_outline_rounded;
     } else {
       switch (widget.direction) {
         case ToastDirection.sent:
-        // 我发出的：清澈天青蓝
-          primaryAccent = const Color(0xFF0284C7);
-          secondaryAccent = const Color(0xFF38BDF8);
-          bgColor = isDark ? const Color(0xFF0F2537) : const Color(0xFFF0F9FF);
+          accentColor =
+              isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
           leadingIcon = Icons.north_east_rounded;
           break;
-
         case ToastDirection.received:
-        // 我收到的：暖阳琥珀金
-          primaryAccent = const Color(0xFFD97706);
-          secondaryAccent = const Color(0xFFFBBF24);
-          bgColor = isDark ? const Color(0xFF291F12) : const Color(0xFFFFFBEB);
+          accentColor =
+              isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
           leadingIcon = Icons.south_west_rounded;
           break;
-
         case ToastDirection.neutral:
-        // 系统常规提示：保持原有风格
-          primaryAccent = const Color(0xFFF59E0B);
-          secondaryAccent = const Color(0xFFFBBF24);
-          bgColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF);
-          leadingIcon = Icons.notifications_active_rounded;
+          accentColor =
+              isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+          leadingIcon = Icons.check_rounded;
           break;
       }
     }
 
+    final surfaceColor = isDark
+        ? const Color(0xFF141E30).withValues(alpha: 0.86)
+        : Colors.white.withValues(alpha: 0.90);
+    final hairlineColor = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.06);
     final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final subColor = isDark
-        ? Colors.white.withValues(alpha: 0.78)
-        : const Color(0xFF334155);
+        ? Colors.white.withValues(alpha: 0.68)
+        : const Color(0xFF475569);
+
+    final curvedAnim = CurvedAnimation(
+      parent: _enterCtrl,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
 
     final slideAnim = Tween<Offset>(
-      begin: const Offset(0, -1.25),
+      begin: const Offset(0, -0.45),
       end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: _enterCtrl,
-      curve: Curves.easeOutBack,
-      reverseCurve: Curves.easeInCubic,
-    ));
+    ).animate(curvedAnim);
 
-    final scaleAnim = Tween<double>(begin: 0.92, end: 1.0).animate(
-      CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutBack),
-    );
+    final scaleAnim = Tween<double>(begin: 0.96, end: 1.0).animate(curvedAnim);
 
     return Positioned(
       top: topPadding + 10,
@@ -194,194 +182,156 @@ class _GoldenToastBannerState extends State<_GoldenToastBanner>
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: screenWidth >= 600 ? 460 : double.infinity,
+              maxWidth: screenWidth >= 600 ? 400 : 380,
             ),
-            child: SlideTransition(
-              position: slideAnim,
-              child: ScaleTransition(
-                scale: scaleAnim,
-                child: GestureDetector(
-                  onTap: _dismiss,
-                  onVerticalDragUpdate: (details) {
-                    if (details.delta.dy < -4) {
-                      _dismiss();
-                    }
-                  },
-                  child: Material(
-                    color: Colors.transparent,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Stack(
-                        children: [
-                          // 主卡片容器
-                          Container(
-                            decoration: BoxDecoration(
-                              color: bgColor,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: primaryAccent.withValues(alpha: 0.78),
-                                width: 1.5,
+            child: FadeTransition(
+              opacity: curvedAnim,
+              child: SlideTransition(
+                position: slideAnim,
+                child: ScaleTransition(
+                  scale: scaleAnim,
+                  child: GestureDetector(
+                    onTap: _dismiss,
+                    onVerticalDragUpdate: (details) {
+                      if (details.delta.dy < -4) {
+                        _dismiss();
+                      }
+                    },
+                    child: Material(
+                      color: Colors.transparent,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: isDark ? 0.34 : 0.09,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: primaryAccent.withValues(
-                                    alpha: isDark ? 0.30 : 0.24,
-                                  ),
-                                  blurRadius: 22,
-                                  spreadRadius: 1,
-                                  offset: const Offset(0, 6),
-                                ),
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: isDark ? 0.45 : 0.12,
-                                  ),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
+                              blurRadius: 24,
+                              offset: const Offset(0, 8),
                             ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      14, 12, 14, 11),
-                                  child: Row(
-                                    children: [
-                                      // 左侧发光图标徽章
-                                      Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [
-                                              primaryAccent,
-                                              secondaryAccent,
-                                            ],
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: isDark ? 0.18 : 0.04,
+                              ),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: surfaceColor,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: hairlineColor,
+                                  width: 0.85,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      11,
+                                      12,
+                                      10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        // 柔和半透明图标徽章
+                                        Container(
+                                          width: 32,
+                                          height: 32,
+                                          decoration: BoxDecoration(
+                                            color: accentColor.withValues(
+                                              alpha: isDark ? 0.16 : 0.11,
+                                            ),
+                                            shape: BoxShape.circle,
                                           ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: primaryAccent.withValues(
-                                                  alpha: 0.42),
-                                              blurRadius: 8,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ],
+                                          child: Icon(
+                                            leadingIcon,
+                                            color: accentColor,
+                                            size: 17,
+                                          ),
                                         ),
-                                        child: Icon(
-                                          leadingIcon,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      // 中间双行高对比文案
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              widget.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w800,
-                                                color: titleColor,
-                                                letterSpacing: 0.2,
-                                              ),
-                                            ),
-                                            if (widget.subtitle.isNotEmpty) ...[
-                                              const SizedBox(height: 2.5),
+                                        const SizedBox(width: 11),
+                                        // 精简高对比文案（铺满中间区域，左右均衡）
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
                                               Text(
-                                                widget.subtitle,
-                                                maxLines: 2,
+                                                widget.title,
+                                                maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  height: 1.3,
-                                                  fontWeight: FontWeight.w500,
-                                                  color: subColor,
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: titleColor,
+                                                  letterSpacing: 0.1,
                                                 ),
                                               ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Icon(
-                                        Icons.close_rounded,
-                                        size: 16,
-                                        color: subColor.withValues(alpha: 0.55),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                // 底部倒计时细进度条
-                                AnimatedBuilder(
-                                  animation: _progressCtrl,
-                                  builder: (context, _) {
-                                    final remain = (1.0 - _progressCtrl.value)
-                                        .clamp(0.0, 1.0);
-                                    return Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        widthFactor: remain,
-                                        child: Container(
-                                          height: 3.0,
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                primaryAccent,
-                                                secondaryAccent,
+                                              if (widget.subtitle.isNotEmpty) ...[
+                                                const SizedBox(height: 1.5),
+                                                Text(
+                                                  widget.subtitle,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    height: 1.32,
+                                                    fontWeight: FontWeight.w400,
+                                                    color: subColor,
+                                                  ),
+                                                ),
                                               ],
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Icon(
+                                          Icons.close_rounded,
+                                          size: 16,
+                                          color:
+                                              subColor.withValues(alpha: 0.48),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  // 极细倒计时进度线
+                                  AnimatedBuilder(
+                                    animation: _progressCtrl,
+                                    builder: (context, _) {
+                                      final remain = (1.0 - _progressCtrl.value)
+                                          .clamp(0.0, 1.0);
+                                      return Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: FractionallySizedBox(
+                                          widthFactor: remain,
+                                          child: Container(
+                                            height: 1.8,
+                                            color: accentColor.withValues(
+                                              alpha: isDark ? 0.55 : 0.45,
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          // 入场瞬间扫过卡片表面的流光高光层
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: AnimatedBuilder(
-                                animation: _shimmerCtrl,
-                                builder: (context, _) {
-                                  if (_shimmerCtrl.isCompleted) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  final sweep =
-                                      -1.2 + _shimmerCtrl.value * 2.4;
-                                  return DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment(sweep - 0.5, -0.3),
-                                        end: Alignment(sweep + 0.5, 0.3),
-                                        colors: [
-                                          Colors.transparent,
-                                          secondaryAccent.withValues(
-                                            alpha: isDark ? 0.16 : 0.22,
-                                          ),
-                                          Colors.transparent,
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
+                                      );
+                                    },
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

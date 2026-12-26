@@ -347,11 +347,6 @@ class _TipsConfigSheetState extends State<_TipsConfigSheet> {
                               value: s.enableMilestone,
                               onChanged: (v) async {
                                 await s.setEnableMilestone(v);
-                                if (v &&
-                                    s.milestoneDate == null &&
-                                    context.mounted) {
-                                  await _pickMilestoneDate();
-                                }
                               },
                             ),
                             AnimatedSize(

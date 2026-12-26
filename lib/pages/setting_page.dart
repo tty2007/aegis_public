@@ -9,6 +9,7 @@ import '../services/weather_service.dart';
 import '../widgets/fluent_motion.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/golden_toast.dart';
+import '../widgets/aegis_bubble_dropdown.dart';
 import '../widgets/aegis_date_time_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -86,6 +87,449 @@ class _SettingPageState extends State<SettingPage> {
         Navigator.of(context).popUntil((route) => route.isFirst);
       }
     }
+  }
+
+  Future<void> _openWeatherCityDialog() async {
+    HapticFeedback.selectionClick();
+    final ctrl = TextEditingController();
+    List<WeatherCityOption> results = [];
+    bool searching = false;
+    bool hasSearched = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final accent =
+              isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+          final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+          final subtleColor = textColor.withValues(alpha: 0.54);
+
+          Future<void> doSearch() async {
+            final q = ctrl.text.trim();
+            if (q.isEmpty) return;
+            FocusScope.of(ctx).unfocus();
+            setDialogState(() {
+              searching = true;
+              hasSearched = true;
+            });
+            final list = await WeatherService.instance.searchCities(q);
+            if (!ctx.mounted) return;
+            setDialogState(() {
+              results = list;
+              searching = false;
+            });
+          }
+
+          return Dialog(
+            backgroundColor: isDark ? const Color(0xFF151F32) : Colors.white,
+            surfaceTintColor: Colors.transparent,
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.11)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 标题栏：圆角图标徽章 + 标题 + 关闭按钮
+                    Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(
+                              alpha: isDark ? 0.16 : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(
+                            Icons.location_on_rounded,
+                            size: 19,
+                            color: accent,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            "选择天气城市",
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: textColor,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: "关闭",
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: subtleColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    // 圆角填充搜索框 + 内嵌清空按钮 + 搜索主按钮
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: ctrl,
+                            textInputAction: TextInputAction.search,
+                            onChanged: (_) => setDialogState(() {}),
+                            onSubmitted: (_) => doSearch(),
+                            style: TextStyle(fontSize: 14, color: textColor),
+                            decoration: InputDecoration(
+                              hintText: "输入城市名",
+                              hintStyle: TextStyle(
+                                fontSize: 14,
+                                color: subtleColor.withValues(alpha: 0.72),
+                              ),
+                              isDense: true,
+                              filled: true,
+                              fillColor: isDark
+                                  ? Colors.white.withValues(alpha: 0.06)
+                                  : const Color(0xFFF1F5F9),
+                              prefixIcon: Icon(
+                                Icons.search_rounded,
+                                size: 19,
+                                color: subtleColor,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 38,
+                                minHeight: 38,
+                              ),
+                              suffixIcon: ctrl.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: "清空",
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
+                                      onPressed: () {
+                                        ctrl.clear();
+                                        setDialogState(() {
+                                          results = [];
+                                          hasSearched = false;
+                                        });
+                                      },
+                                      icon: Icon(
+                                        Icons.cancel_rounded,
+                                        size: 16,
+                                        color: subtleColor,
+                                      ),
+                                    ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : Colors.black.withValues(alpha: 0.05),
+                                  width: 0.8,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: accent.withValues(alpha: 0.75),
+                                  width: 1.3,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 42,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor:
+                                  isDark ? const Color(0xFF062033) : Colors.white,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: searching || ctrl.text.trim().isEmpty
+                                ? null
+                                : doSearch,
+                            child: searching
+                                ? SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: isDark
+                                          ? const Color(0xFF062033)
+                                          : Colors.white,
+                                    ),
+                                  )
+                                : const Text(
+                                    "搜索",
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (searching)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: accent,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                "正在搜索城市…",
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: subtleColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (results.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 230),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: results.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 6),
+                          itemBuilder: (_, idx) {
+                            final item = results[idx];
+                            return Material(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.045)
+                                  : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(14),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () async {
+                                  Navigator.pop(ctx);
+                                  final res = await WeatherService.instance
+                                      .setManualCity(
+                                    cityName: item.name,
+                                    lat: item.lat,
+                                    lon: item.lon,
+                                  );
+                                  if (!mounted) return;
+                                  showGoldenToast(
+                                    context,
+                                    "已切换城市：${item.name}",
+                                    res != null
+                                        ? "${res.conditionText}${res.temperatureC != null ? ' · ${res.temperatureC!.round()}°C' : ''}"
+                                        : "稍后将自动同步天气",
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.07)
+                                          : Colors.black.withValues(alpha: 0.05),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 30,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          color: accent.withValues(
+                                            alpha: isDark ? 0.14 : 0.09,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                        child: Icon(
+                                          Icons.place_outlined,
+                                          size: 16,
+                                          color: accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              item.name,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: textColor,
+                                              ),
+                                            ),
+                                            if (item.subtitle.isNotEmpty) ...[
+                                              const SizedBox(height: 1),
+                                              Text(
+                                                item.subtitle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: subtleColor,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 18,
+                                        color: subtleColor.withValues(
+                                          alpha: 0.65,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      )
+                    else
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.04),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              hasSearched
+                                  ? Icons.search_off_rounded
+                                  : Icons.info_outline_rounded,
+                              size: 16,
+                              color: subtleColor,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                hasSearched
+                                    ? "未找到匹配城市，试试换个关键词搜索。"
+                                    : "搜索并选择城市后，天气将固定使用该城市；也可以随时恢复「自动定位」。",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: subtleColor,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (WeatherService.instance.hasManualCity) ...[
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: accent,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            await WeatherService.instance.clearManualCity();
+                            if (!mounted) return;
+                            showGoldenToast(
+                              context,
+                              "已恢复自动定位",
+                              "将优先使用系统位置",
+                            );
+                          },
+                          icon: const Icon(Icons.my_location_rounded, size: 15),
+                          label: const Text(
+                            "恢复自动定位",
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
   void _showPrivacyPolicySheet() {
@@ -382,42 +826,13 @@ class _SettingPageState extends State<SettingPage> {
     required T value,
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
+    double menuWidth = 148,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
-
-    return Container(
-      height: 31,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: isDark ? 0.10 : 0.05),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: (isDark ? Colors.white : const Color(0xFF0F172A))
-              .withValues(alpha: 0.14),
-          width: 0.9,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isDense: true,
-          borderRadius: BorderRadius.circular(10),
-          icon: Icon(
-            Icons.unfold_more_rounded,
-            size: 16,
-            color: (isDark ? Colors.white : const Color(0xFF0F172A))
-                .withValues(alpha: 0.55),
-          ),
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: isDark ? Colors.white : const Color(0xFF0F172A),
-          ),
-          items: items,
-          onChanged: onChanged,
-        ),
-      ),
+    return AegisBubbleDropdown<T>(
+      value: value,
+      items: items,
+      onChanged: onChanged,
+      menuWidth: menuWidth,
     );
   }
 
@@ -472,6 +887,7 @@ class _SettingPageState extends State<SettingPage> {
     required T value,
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
+    double menuWidth = 148,
   }) {
     return SizedBox(
       height: 46,
@@ -484,6 +900,7 @@ class _SettingPageState extends State<SettingPage> {
             value: value,
             items: items,
             onChanged: onChanged,
+            menuWidth: menuWidth,
           ),
         ],
       ),
@@ -578,6 +995,7 @@ class _SettingPageState extends State<SettingPage> {
                           _dropdownRow<int>(
                             title: "待办截止提醒",
                             value: s.remindBeforeMinutes,
+                            menuWidth: 162,
                             items: const [
                               DropdownMenuItem<int>(
                                   value: 0, child: Text("关闭")),
@@ -612,17 +1030,33 @@ class _SettingPageState extends State<SettingPage> {
                           _dropdownRow<int>(
                             title: "日程默认提醒",
                             value: s.scheduleDefaultRemindMins,
+                            menuWidth: 162,
                             items: const [
-                              DropdownMenuItem(value: 0, child: Text("准时")),
-                              DropdownMenuItem(
+                              DropdownMenuItem<int>(
+                                  value: 0, child: Text("准时")),
+                              DropdownMenuItem<int>(
+                                  value: 5, child: Text("提前 5 分钟")),
+                              DropdownMenuItem<int>(
                                   value: 10, child: Text("提前 10 分钟")),
-                              DropdownMenuItem(
+                              DropdownMenuItem<int>(
                                   value: 15, child: Text("提前 15 分钟")),
-                              DropdownMenuItem(
+                              DropdownMenuItem<int>(
                                   value: 30, child: Text("提前 30 分钟")),
+                              DropdownMenuItem<int>(
+                                  value: 60, child: Text("提前 1 小时")),
+                              DropdownMenuItem<int>(
+                                  value: 1440, child: Text("提前 1 天")),
                             ],
-                            onChanged: (v) {
-                              if (v != null) s.setScheduleDefaultRemindMins(v);
+                            onChanged: (v) async {
+                              if (v == null) return;
+                              HapticFeedback.selectionClick();
+                              final ok = await NotificationService.instance
+                                  .requestPermissions();
+                              if (!ok && context.mounted) {
+                                showGoldenToast(
+                                    context, "通知权限未开启", "请在系统设置中允许通知");
+                              }
+                              await s.setScheduleDefaultRemindMins(v);
                             },
                           ),
                           _hairline(),
@@ -783,7 +1217,6 @@ class _SettingPageState extends State<SettingPage> {
                           _hairline(),
                           _switchRow(
                             title: "环境天气动效",
-                            subtitle: "根据当前位置粗略天气展示柔和氛围动画（动态缓存省额度）",
                             value: s.weatherEffectEnabled,
                             onChanged: (v) async {
                               await s.setWeatherEffectEnabled(v);
@@ -793,83 +1226,131 @@ class _SettingPageState extends State<SettingPage> {
                               }
                             },
                           ),
-                          if (s.weatherEffectEnabled) ...[
-                            _hairline(),
-                            _dropdownRow<String>(
-                              title: "动效强度",
-                              value: s.weatherIntensity,
-                              items: const [
-                                DropdownMenuItem(
-                                    value: "soft", child: Text("轻柔")),
-                                DropdownMenuItem(
-                                    value: "normal", child: Text("标准")),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) s.setWeatherIntensity(v);
-                              },
-                            ),
-                            _hairline(),
-                            ListenableBuilder(
-                              listenable: WeatherService.instance,
-                              builder: (context, _) {
-                                final ws = WeatherService.instance;
-                                final snap = ws.current;
-                                final info = snap == null
-                                    ? "暂无缓存（点击右侧刷新）"
-                                    : "${snap.cityName.isNotEmpty ? '${snap.cityName} · ' : ''}${snap.conditionText}${snap.temperatureC != null ? ' ${snap.temperatureC!.round()}°C' : ''}";
-                                return Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 8),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          "当前天气：$info",
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: Colors.grey.shade600,
-                                          ),
+                          _AnimatedSettingItem(
+                            visible: s.weatherEffectEnabled,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _hairline(),
+                                ListenableBuilder(
+                                  listenable: WeatherService.instance,
+                                  builder: (context, _) {
+                                    final ws = WeatherService.instance;
+                                    final modeText = ws.hasManualCity
+                                        ? ws.manualCityName!
+                                        : "自动定位";
+                                    return InkWell(
+                                      onTap: _openWeatherCityDialog,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 12),
+                                        child: Row(
+                                          children: [
+                                            const Expanded(
+                                              child: Text(
+                                                "天气城市 / 定位",
+                                                style: TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              modeText,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 18,
+                                              color: Colors.grey.shade500,
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      TextButton.icon(
-                                        onPressed: ws.isLoading
-                                            ? null
-                                            : () async {
-                                                final res = await ws
-                                                    .refreshIfNeeded(
-                                                        force: true);
-                                                if (!mounted) return;
-                                                showGoldenToast(
-                                                  context,
-                                                  res != null
-                                                      ? "天气已更新"
-                                                      : "获取天气失败",
-                                                  res != null
-                                                      ? "${res.conditionText}${res.temperatureC != null ? ' · ${res.temperatureC!.round()}°C' : ''}"
-                                                      : "请检查网络后重试",
-                                                );
-                                              },
-                                        icon: ws.isLoading
-                                            ? const SizedBox(
-                                                width: 14,
-                                                height: 14,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                  strokeWidth: 2,
-                                                ),
-                                              )
-                                            : const Icon(
-                                                Icons.refresh_rounded,
-                                                size: 16,
+                                    );
+                                  },
+                                ),
+                                _hairline(),
+                                _dropdownRow<String>(
+                                  title: "动效强度",
+                                  value: s.weatherIntensity,
+                                  items: const [
+                                    DropdownMenuItem(
+                                        value: "soft", child: Text("轻柔")),
+                                    DropdownMenuItem(
+                                        value: "normal", child: Text("标准")),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) s.setWeatherIntensity(v);
+                                  },
+                                ),
+                                _hairline(),
+                                ListenableBuilder(
+                                  listenable: WeatherService.instance,
+                                  builder: (context, _) {
+                                    final ws = WeatherService.instance;
+                                    final snap = ws.current;
+                                    final info = snap == null
+                                        ? "暂无缓存（点击右侧刷新）"
+                                        : "${snap.cityName.isNotEmpty ? snap.cityName : '当前位置'} · ${snap.conditionText}${snap.temperatureC != null ? ' ${snap.temperatureC!.round()}°C' : ''}";
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 8),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              "当前天气：$info",
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                color: Colors.grey.shade600,
                                               ),
-                                        label: const Text("刷新"),
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            onPressed: ws.isLoading
+                                                ? null
+                                                : () async {
+                                                    final res = await ws
+                                                        .clearManualCity();
+                                                    if (!mounted) return;
+                                                    showGoldenToast(
+                                                      context,
+                                                      res != null
+                                                          ? "天气已更新${res.cityName.isNotEmpty ? ' · ${res.cityName}' : ''}"
+                                                          : "获取天气失败",
+                                                      res != null
+                                                          ? "${res.conditionText}${res.temperatureC != null ? ' · ${res.temperatureC!.round()}°C' : ''}"
+                                                          : "请检查网络或定位权限后重试",
+                                                    );
+                                                  },
+                                            icon: ws.isLoading
+                                                ? const SizedBox(
+                                                    width: 14,
+                                                    height: 14,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.refresh_rounded,
+                                                    size: 16,
+                                                  ),
+                                            label: const Text("刷新"),
+                                          ),
+                                        ],
                                       ),
-                                    ],
-                                  ),
-                                );
-                              },
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
@@ -1178,26 +1659,27 @@ void showAegisPrivacyPolicySheet(BuildContext context) {
                     "一、我们收集的信息与用途",
                     "1. 账号信息：您注册或登录时提供的电子邮箱与自定义昵称，仅用于账号身份验证、个人资料展示及双人空间绑定。\n"
                         "2. 业务数据：您主动创建的待办事项、日程安排、纪念日、自定义贴士及番茄钟专注记录，通过加密通道同步至云端数据库，以实现多端与搭档实时同步。\n"
-                        "3. 粗略位置与天气信息（可选）：仅当您在「设置 → 外观与主题 → 环境天气动效」中主动开启该功能后，我们才会获取城市/片区级粗略经纬度（不申请 GPS 精确定位），并将经纬度按约 0.05°（约 5 公里）取整脱敏后用于查询天气与共享缓存。该信息不关联您的账号或身份，关闭开关后即停止获取。\n"
+                        "3. 粗略位置与天气信息（可选）：仅当您在「设置 → 外观与主题 → 环境天气动效」中主动开启该功能后，我们才会优先请求系统粗略位置权限（ACCESS_COARSE_LOCATION，仅基站/Wi-Fi，不申请精确 GPS），在您拒绝权限或无定位服务时降级使用 IP 定位，亦支持手动选择城市。经纬度按约 0.05°（约 5 公里）取整脱敏后用于查询天气与共享缓存；向双人空间搭档同步的仅包含脱敏城市名、天气状态、温度与描述，不包含经纬度。关闭开关后即停止获取。\n"
                         "4. 本机偏好数据：外观主题、动效开关、收件箱记录（含互动提醒与节日祝福）及「搭档专属备注」仅保存在您的设备本地（SharedPreferences），其中专属备注不会上传至云端。",
                     textColor,
                   ),
                   _aegisPolicySection(
                     "二、设备权限调用说明",
                     "1. 麦克风权限（RECORD_AUDIO）：仅在您主动使用语音录入功能时调用，录音在完成转文字后立即从本地删除，不会留存原始音频。\n"
-                        "2. 通知与闹钟权限（POST_NOTIFICATIONS / SCHEDULE_EXACT_ALARM）：用于发送待办截止提醒、日程闹钟、搭档轻敲通知及本地收件箱提示，您可随时在系统设置或应用内关闭。\n"
-                        "3. 前台服务与忽略电池优化（可选）：仅用于维持实时同步与定时提醒的稳定性，降低系统杀后台导致的通知延迟。\n"
-                        "4. 剪贴板读取：仅在您打开空间配对页面时本地检测是否包含 8 位空间邀请码，不会上传剪贴板内容。\n"
-                        "5. 相机权限（CAMERA，按需）：仅在您主动触发相关功能时调用，不会在后台静默开启。\n"
-                        "6. 应用内安装权限（REQUEST_INSTALL_PACKAGES，按需）：仅在您主动确认下载并安装新版本安装包时调用。",
+                        "2. 粗略位置权限（ACCESS_COARSE_LOCATION，可选）：仅在您主动开启环境天气动效且未手动选择城市时申请，用于通过基站/Wi-Fi 获取城市级粗略位置以匹配当地天气，不申请精确 GPS 权限。\n"
+                        "3. 通知与闹钟权限（POST_NOTIFICATIONS / SCHEDULE_EXACT_ALARM）：用于发送待办截止提醒、日程闹钟、搭档轻敲通知及本地收件箱提示，您可随时在系统设置或应用内关闭。\n"
+                        "4. 前台服务与忽略电池优化（可选）：仅用于维持实时同步与定时提醒的稳定性，降低系统杀后台导致的通知延迟。\n"
+                        "5. 剪贴板读取：仅在您打开空间配对页面时本地检测是否包含 8 位空间邀请码，不会上传剪贴板内容。\n"
+                        "6. 相机权限（CAMERA，按需）：仅在您主动触发相关功能时调用，不会在后台静默开启。\n"
+                        "7. 应用内安装权限（REQUEST_INSTALL_PACKAGES，按需）：仅在您主动确认下载并安装新版本安装包时调用。",
                     textColor,
                   ),
                   _aegisPolicySection(
                     "三、数据存储、安全与第三方服务",
                     "1. 云端同步与安全：您的账号与协作数据存储于 Supabase，全程采用 HTTPS/TLS 加密传输并受行级安全策略（RLS）保护，仅您本人及您主动绑定的同空间搭档可访问共享事项。\n"
                         "2. 第三方天气与定位服务（仅开启环境天气动效时调用）：\n"
-                        "   · ipwho.is：根据网络请求获取城市级粗略经纬度（本地缓存约 12 小时）；\n"
-                        "   · Open-Meteo：在共享天气缓存未命中时，根据脱敏后的粗略经纬度获取当前实时天气与温度，并写入脱敏网格缓存表（weather_cache），不携带任何用户账号标识。\n"
+                        "   · Open-Meteo / BigDataCloud：用于城市搜索、粗略经纬度反查城市名，以及在共享天气缓存未命中时获取当前实时天气与温度，并写入脱敏网格缓存表（weather_cache），不携带任何用户账号标识；\n"
+                        "   · ipwho.is：仅在用户未授予粗略位置权限且未手动选择城市时作为 IP 定位兜底（本地缓存约 6 小时）。\n"
                         "3. 桌面小组件与系统提示：桌面小组件仅在本地读取并展示您的待办摘要；在特定节日（如圣诞期间），应用可能在本地收件箱内投递一次性节日祝福通知（每年仅一次）。",
                     textColor,
                   ),

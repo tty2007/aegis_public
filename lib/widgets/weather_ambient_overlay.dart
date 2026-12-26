@@ -22,17 +22,19 @@ class WeatherAmbientOverlay extends StatefulWidget {
 }
 
 class _WeatherAmbientOverlayState extends State<WeatherAmbientOverlay>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   final Random _rand = Random(20261225);
   late List<_Particle> _particles;
   late List<_RainSplash> _splashes;
   late List<_WindDebris> _debris;
   double _elapsed = 0;
+  bool _inBackground = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initScene(widget.kind);
     _controller = AnimationController(
       vsync: this,
@@ -42,6 +44,14 @@ class _WeatherAmbientOverlayState extends State<WeatherAmbientOverlay>
         _elapsed += 0.016 * speedScale;
         _advanceParticles(speedScale: speedScale);
       });
+    _syncAnimationState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inBackground = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
     _syncAnimationState();
   }
 
@@ -80,7 +90,8 @@ class _WeatherAmbientOverlayState extends State<WeatherAmbientOverlay>
   }
 
   void _syncAnimationState() {
-    final shouldRun = widget.enabled && widget.kind != WeatherKind.none;
+    final shouldRun =
+        widget.enabled && widget.kind != WeatherKind.none && !_inBackground;
     if (shouldRun && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!shouldRun && _controller.isAnimating) {
@@ -240,6 +251,7 @@ class _WeatherAmbientOverlayState extends State<WeatherAmbientOverlay>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -561,68 +573,69 @@ class _WeatherPainter extends CustomPainter {
     }
   }
 
-  /// 升级版晴朗：右上暖金太阳光晕 + 斜射丁达尔阳光光束 + 暖光微尘（浅色模式清晰温暖）
+  /// 柔和晴朗：右上暖金太阳日晕 + 四周完全羽化的斜射晨光带 + 径向柔光暖尘（零硬边、零模糊开销）
   void _paintClearDay(Canvas canvas, Size size) {
     final pulse = 0.88 + 0.12 * sin(elapsed * 0.75);
-    final sunCenter = Offset(size.width * 0.90, size.height * 0.03);
+    final sunCenter = Offset(size.width * 0.90, size.height * 0.02);
 
-    // 1. 顶部轻微暖色天光洗染
-    final skyWashRect = Rect.fromLTWH(0, 0, size.width, size.height * 0.42);
-    canvas.drawRect(
-      skyWashRect,
+    // 1. 右上角宽幅暖色天光（径向自然衰减至透明，绝无硬边）
+    final skyRadius = size.width * 0.95;
+    canvas.drawCircle(
+      sunCenter,
+      skyRadius,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
+        ..shader = RadialGradient(
           colors: [
             (isDark ? const Color(0xFFFFB703) : const Color(0xFFF59E0B))
-                .withValues(alpha: _a((isDark ? 0.14 : 0.18) * pulse)),
+                .withValues(alpha: _a((isDark ? 0.16 : 0.20) * pulse)),
             (isDark ? const Color(0xFFFFD166) : const Color(0xFFFDE68A))
-                .withValues(alpha: _a((isDark ? 0.05 : 0.08) * pulse)),
+                .withValues(alpha: _a((isDark ? 0.07 : 0.09) * pulse)),
             Colors.transparent,
           ],
           stops: const [0.0, 0.42, 1.0],
-        ).createShader(skyWashRect),
+        ).createShader(Rect.fromCircle(center: sunCenter, radius: skyRadius)),
     );
 
-    // 2. 斜射丁达尔阳光光束（3 道柔和光带随呼吸微微摆动）
+    // 2. 3 道四周完全羽化的柔光光柱（用椭圆径向渐变替代硬边三角形，彻底消除光束分界线）
     final beamColors = isDark
         ? [const Color(0xFFFFD166), const Color(0xFFFFE599)]
         : [const Color(0xFFF59E0B), const Color(0xFFFCD34D)];
+    final beamPaint = Paint()..style = PaintingStyle.fill;
+
     for (int i = 0; i < 3; i++) {
       final sway = sin(elapsed * (0.45 + i * 0.12) + i * 1.7) * 0.04;
-      final spread = 0.16 + i * 0.17 + sway;
-      final beamWidth = 0.07 + (i % 2) * 0.045;
-      final endX1 = size.width * (1.0 - spread - beamWidth);
-      final endX2 = size.width * (1.0 - spread + beamWidth);
-      final endY = size.height * (0.36 + i * 0.06);
+      final angle = 0.44 + i * 0.22 + sway;
+      final beamLen = size.height * (0.42 + i * 0.05);
+      final beamWidth = size.width * (0.20 + (i % 2) * 0.06);
+      final beamAlpha = (isDark ? 0.10 : 0.14) *
+          (0.72 + 0.28 * sin(elapsed * 0.9 + i * 2.1));
 
-      final path = Path()
-        ..moveTo(sunCenter.dx, sunCenter.dy)
-        ..lineTo(endX1, endY)
-        ..lineTo(endX2, endY)
-        ..close();
+      canvas.save();
+      canvas.translate(sunCenter.dx, sunCenter.dy);
+      canvas.rotate(angle);
 
-      final beamAlpha = (isDark ? 0.11 : 0.16) *
-          (0.7 + 0.3 * sin(elapsed * 0.9 + i * 2.1));
-      canvas.drawPath(
-        path,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: [
-              beamColors[0].withValues(alpha: _a(beamAlpha)),
-              beamColors[1].withValues(alpha: _a(beamAlpha * 0.42)),
-              Colors.transparent,
-            ],
-            stops: const [0.0, 0.48, 1.0],
-          ).createShader(Rect.fromLTWH(0, 0, size.width, endY)),
+      final ovalRect = Rect.fromCenter(
+        center: Offset(0, beamLen * 0.45),
+        width: beamWidth,
+        height: beamLen,
       );
+      beamPaint.shader = RadialGradient(
+        center: const Alignment(0, -0.35),
+        radius: 0.72,
+        colors: [
+          beamColors[0].withValues(alpha: _a(beamAlpha)),
+          beamColors[1].withValues(alpha: _a(beamAlpha * 0.42)),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.46, 1.0],
+      ).createShader(ovalRect);
+      canvas.drawOval(ovalRect, beamPaint);
+
+      canvas.restore();
     }
 
     // 3. 太阳柔和光核与外圈日晕
-    final haloRadius = size.width * 0.56;
+    final haloRadius = size.width * 0.50;
     canvas.drawCircle(
       sunCenter,
       haloRadius,
@@ -630,18 +643,18 @@ class _WeatherPainter extends CustomPainter {
         ..shader = RadialGradient(
           colors: [
             (isDark ? const Color(0xFFFFF3B0) : const Color(0xFFFB923C))
-                .withValues(alpha: _a((isDark ? 0.36 : 0.38) * pulse)),
+                .withValues(alpha: _a((isDark ? 0.30 : 0.34) * pulse)),
             (isDark ? const Color(0xFFFFD166) : const Color(0xFFFBBF24))
-                .withValues(alpha: _a((isDark ? 0.18 : 0.22) * pulse)),
+                .withValues(alpha: _a((isDark ? 0.14 : 0.18) * pulse)),
             Colors.transparent,
           ],
-          stops: const [0.0, 0.28, 1.0],
+          stops: const [0.0, 0.30, 1.0],
         ).createShader(
           Rect.fromCircle(center: sunCenter, radius: haloRadius),
         ),
     );
 
-    // 4. 漂浮暖金微尘（带微弱外光晕，浅色模式也能清楚看见）
+    // 4. 漂浮暖金微尘（柔边径向光晕，不再是硬边小圆片）
     final moteCore = Paint()..style = PaintingStyle.fill;
     final moteHalo = Paint()..style = PaintingStyle.fill;
     final moteColor =
@@ -650,11 +663,20 @@ class _WeatherPainter extends CustomPainter {
       final twinkle = 0.55 + 0.45 * sin(elapsed * 1.4 + p.phase);
       final center = Offset(p.x * size.width, p.y * size.height);
       final a = _a(p.alpha * twinkle);
-      moteHalo.color = moteColor.withValues(alpha: a * 0.28);
-      canvas.drawCircle(center, p.size * 2.2, moteHalo);
-      moteCore.color = (isDark ? Colors.white : const Color(0xFFF59E0B))
-          .withValues(alpha: a * 0.85);
-      canvas.drawCircle(center, p.size * 0.85, moteCore);
+      final haloR = p.size * 2.8;
+      moteHalo.shader = RadialGradient(
+        colors: [
+          moteColor.withValues(alpha: a * 0.34),
+          moteColor.withValues(alpha: a * 0.10),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.48, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: haloR));
+      canvas.drawCircle(center, haloR, moteHalo);
+
+      moteCore.color = (isDark ? const Color(0xFFFFFBEB) : const Color(0xFFF59E0B))
+          .withValues(alpha: a * 0.78);
+      canvas.drawCircle(center, p.size * 0.65, moteCore);
     }
   }
 

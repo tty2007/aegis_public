@@ -30,16 +30,18 @@ class ChristmasSnowOverlay extends StatefulWidget {
 }
 
 class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   late final List<_SnowFlake> _flakes;
   final List<_SnowLanding> _landings = [];
   final Random _rand = Random();
   double _elapsed = 0;
+  bool _inBackground = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _flakes = List.generate(widget.flakeCount, (_) => _SnowFlake.random(_rand));
     _controller = AnimationController(
       vsync: this,
@@ -79,23 +81,35 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
       }
     });
 
-    if (widget.enabled) {
-      _controller.repeat();
-    }
+    _syncAnimState();
   }
 
-  @override
-  void didUpdateWidget(covariant ChristmasSnowOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.enabled && !_controller.isAnimating) {
+  void _syncAnimState() {
+    final shouldRun = widget.enabled && !_inBackground;
+    if (shouldRun && !_controller.isAnimating) {
       _controller.repeat();
-    } else if (!widget.enabled && _controller.isAnimating) {
+    } else if (!shouldRun && _controller.isAnimating) {
       _controller.stop();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inBackground = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    _syncAnimState();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChristmasSnowOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimState();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -474,33 +488,47 @@ class ChristmasStringLights extends StatefulWidget {
 }
 
 class _ChristmasStringLightsState extends State<ChristmasStringLights>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  bool _inBackground = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
     );
-    if (widget.enabled) {
-      _controller.repeat();
-    }
+    _syncAnimState();
   }
 
-  @override
-  void didUpdateWidget(covariant ChristmasStringLights oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.enabled && !_controller.isAnimating) {
+  void _syncAnimState() {
+    final shouldRun = widget.enabled && !_inBackground;
+    if (shouldRun && !_controller.isAnimating) {
       _controller.repeat();
-    } else if (!widget.enabled && _controller.isAnimating) {
+    } else if (!shouldRun && _controller.isAnimating) {
       _controller.stop();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inBackground = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    _syncAnimState();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChristmasStringLights oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimState();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
