@@ -398,6 +398,109 @@ class _InboxBottomSheet extends StatelessWidget {
                                         : Colors.black87,
                                   ),
                                 ),
+                                if (item.careId != null &&
+                                    item.careId!.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: isOutgoing
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                item.isAcknowledged
+                                                    ? Icons
+                                                        .check_circle_rounded
+                                                    : Icons
+                                                        .schedule_rounded,
+                                                size: 13.5,
+                                                color: item.isAcknowledged
+                                                    ? const Color(0xFF10B981)
+                                                    : Colors.grey.shade500,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                item.isAcknowledged
+                                                    ? "对方已收到"
+                                                    : "等待对方确认",
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight:
+                                                      item.isAcknowledged
+                                                          ? FontWeight.w600
+                                                          : FontWeight.w500,
+                                                  color: item.isAcknowledged
+                                                      ? const Color(0xFF10B981)
+                                                      : Colors.grey.shade500,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : item.isAcknowledged
+                                            ? Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons
+                                                        .check_circle_outline_rounded,
+                                                    size: 13.5,
+                                                    color: Colors.grey.shade500,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    "已收到",
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      color:
+                                                          Colors.grey.shade500,
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : SizedBox(
+                                                height: 28,
+                                                child: FilledButton.tonal(
+                                                  style:
+                                                      FilledButton.styleFrom(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 0,
+                                                    ),
+                                                    backgroundColor: baseColor
+                                                        .withValues(alpha: 0.16),
+                                                    foregroundColor: baseColor,
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              999),
+                                                    ),
+                                                  ),
+                                                  onPressed: () async {
+                                                    final cid = item.careId!;
+                                                    await InboxService.instance
+                                                        .acknowledgeCare(cid);
+                                                    try {
+                                                      await CloudTodoService()
+                                                          .sendWeatherCareAck(
+                                                              cid);
+                                                    } catch (_) {}
+                                                  },
+                                                  child: const Text(
+                                                    "收到",
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                  ),
+                                ],
                                 if (effectiveType == InboxType.rename &&
                                     AuthSpaceService.instance.hasPartner) ...[
                                   const SizedBox(height: 6),
@@ -532,13 +635,16 @@ class _WeatherCareBannerState extends State<_WeatherCareBanner> {
     if (_sending || _sent) return;
     setState(() => _sending = true);
     try {
+      final careId = "wc_${DateTime.now().microsecondsSinceEpoch}";
       final cloud = CloudTodoService();
-      await cloud.sendNudge("tong");
+      await cloud.sendWeatherCare(careId: careId, message: message);
       await InboxService.instance.addMessage(
         type: InboxType.nudge,
-        title: "已发送天气问候",
+        title: "已发送天气提醒",
         body: message,
         isSent: true,
+        careId: careId,
+        isAcknowledged: false,
       );
       try {
         final prefs = await SharedPreferences.getInstance();

@@ -1,4 +1,8 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:fluwx/fluwx.dart';
+import '../services/now_playing_service.dart';
 import '../services/weather_service.dart';
 import 'package:flutter/services.dart';
 import '../core/app_settings.dart';
@@ -143,6 +147,101 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  Future<void> _handleBindOrUnbindWeChat(BuildContext sheetCtx) async {
+    final auth = AuthSpaceService.instance;
+    if (auth.isWeChatBound) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: const Text("解除微信绑定"),
+          content: const Text(
+            "解绑后，使用微信一键登录将不再进入当前邮箱账号，但你的邮箱账号和数据不会受影响。",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx, false),
+              child: const Text("取消"),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+              ),
+              onPressed: () => Navigator.pop(dlgCtx, true),
+              child: const Text("确认解绑"),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+      try {
+        await auth.unbindWeChat();
+        if (mounted) {
+          showGoldenToast(context, "已解绑微信", "之后微信登录将不再进入此邮箱账号");
+        }
+      } catch (e) {
+        if (mounted) {
+          showGoldenToast(context, "解绑失败", "$e");
+        }
+      }
+      return;
+    }
+
+    Navigator.pop(sheetCtx);
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) {
+      showGoldenToast(context, "仅支持移动端", "请在手机或平板上绑定微信");
+      return;
+    }
+
+    final fluwx = Fluwx();
+    FluwxCancelable? sub;
+    try {
+      await fluwx.registerApi(
+        appId: "wxe8656c308a30cf70",
+        doOnAndroid: true,
+        doOnIOS: false,
+      );
+      final installed = await fluwx.isWeChatInstalled;
+      if (!installed) {
+        if (mounted) showGoldenToast(context, "未检测到微信客户端", "请先安装微信");
+        return;
+      }
+      sub = fluwx.addSubscriber((resp) async {
+        if (resp is! WeChatAuthResponse) return;
+        sub?.cancel();
+        if (resp.errCode != 0 || resp.code == null || resp.code!.isEmpty) {
+          if (resp.errCode != -2 && mounted) {
+            showGoldenToast(context, "微信授权失败", "错误码：${resp.errCode}");
+          }
+          return;
+        }
+        try {
+          await auth.bindWeChatCode(resp.code!);
+          if (mounted) {
+            showGoldenToast(
+              context,
+              "微信绑定成功",
+              "之后点微信一键登录也会进入当前邮箱账号",
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            showGoldenToast(context, "绑定失败", "$e");
+          }
+        }
+      });
+      await fluwx.authBy(
+        which: NormalAuth(scope: "snsapi_userinfo", state: "aegis_wx_bind"),
+      );
+    } catch (e) {
+      sub?.cancel();
+      if (mounted) showGoldenToast(context, "拉起微信失败", "$e");
+    }
+  }
+
   void _showAccountManageSheet() {
     HapticFeedback.selectionClick();
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -179,7 +278,9 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 4),
               Text(
-                "当前登录邮箱：${auth.userEmail ?? '未绑定'}",
+                auth.isWeChatUser
+                    ? "登录方式：微信账号"
+                    : "当前登录邮箱：${auth.userEmail ?? '未绑定'}",
                 style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
               ),
               const SizedBox(height: 14),
@@ -196,32 +297,54 @@ class _ProfilePageState extends State<ProfilePage> {
                   _showEditNicknameDialog();
                 },
               ),
-              _hairline(),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                leading: const Icon(Icons.lock_reset_rounded,
-                    color: Color(0xFF0284C7)),
-                title: const Text("重置登录密码", style: TextStyle(fontSize: 14.5)),
-                subtitle: const Text("发送密码重置邮件到注册邮箱",
-                    style: TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final email = auth.userEmail ?? "";
-                  if (email.isEmpty) return;
-                  try {
-                    await auth.sendPasswordResetEmail(email);
-                    if (mounted) {
-                      showGoldenToast(
-                          context, "重置邮件已发送", "请前往 $email 查收并设置新密码");
+              if (!auth.isWeChatUser) ...[
+                _hairline(),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(Icons.wechat_rounded,
+                      color: Color(0xFF07C160)),
+                  title: Text(
+                    auth.isWeChatBound ? "解绑微信" : "绑定微信",
+                    style: const TextStyle(fontSize: 14.5),
+                  ),
+                  subtitle: Text(
+                    auth.isWeChatBound
+                        ? (auth.weChatNickname.isNotEmpty
+                            ? "已绑定：${auth.weChatNickname}"
+                            : "已绑定微信")
+                        : "绑定后邮箱密码与微信登录共享同一份数据",
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                  onTap: () => _handleBindOrUnbindWeChat(ctx),
+                ),
+                _hairline(),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(Icons.lock_reset_rounded,
+                      color: Color(0xFF0284C7)),
+                  title: const Text("重置登录密码", style: TextStyle(fontSize: 14.5)),
+                  subtitle: const Text("发送密码重置邮件到注册邮箱",
+                      style: TextStyle(fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final email = auth.userEmail ?? "";
+                    if (email.isEmpty) return;
+                    try {
+                      await auth.sendPasswordResetEmail(email);
+                      if (mounted) {
+                        showGoldenToast(
+                            context, "重置邮件已发送", "请前往 $email 查收并设置新密码");
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        showGoldenToast(context, "发送失败", e.toString());
+                      }
                     }
-                  } catch (e) {
-                    if (mounted) {
-                      showGoldenToast(context, "发送失败", e.toString());
-                    }
-                  }
-                },
-              ),
+                  },
+                ),
+              ],
               _hairline(),
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
@@ -644,7 +767,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            auth.userEmail ?? "",
+                                            auth.accountDisplayLabel,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -897,12 +1020,27 @@ class _ProfilePageState extends State<ProfilePage> {
                               final myW = WeatherService.instance.current;
                               final ptW =
                                   WeatherService.instance.partnerWeather;
-                              if (myW == null && ptW == null) {
+                              final aqi = WeatherService.instance.airQuality;
+                              if (myW == null && ptW == null && aqi == null) {
                                 return const SizedBox.shrink();
                               }
                               final parts = <String>[];
                               if (myW != null) parts.add(myW.compactLabel);
                               if (ptW != null) parts.add(ptW.compactLabel);
+                              final sunParts = <String>[];
+                              final mySun = myW?.sunPhaseTip;
+                              final ptSun = ptW?.partnerSunTip;
+                              if (mySun != null) sunParts.add(mySun);
+                              if (ptSun != null) sunParts.add(ptSun);
+                              final aqiColor = aqi == null
+                                  ? accent
+                                  : (aqi.aqi <= 50
+                                      ? const Color(0xFF10B981)
+                                      : (aqi.aqi <= 100
+                                          ? const Color(0xFF0EA5E9)
+                                          : (aqi.aqi <= 150
+                                              ? const Color(0xFFF59E0B)
+                                              : const Color(0xFFEF4444))));
                               return Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -912,17 +1050,161 @@ class _ProfilePageState extends State<ProfilePage> {
                                       horizontal: 14,
                                       vertical: 10,
                                     ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              Icons.wb_sunny_outlined,
+                                              size: 16,
+                                              color: accent.withValues(
+                                                  alpha: 0.85),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                parts.isNotEmpty
+                                                    ? parts.join("  ·  ")
+                                                    : "空气质量",
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: (isDark
+                                                          ? Colors.white
+                                                          : const Color(
+                                                              0xFF0F172A))
+                                                      .withValues(alpha: 0.72),
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                            if (aqi != null) ...[
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: aqiColor.withValues(
+                                                    alpha: isDark ? 0.18 : 0.11,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  aqi.compactLabel,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: aqiColor,
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        if (sunParts.isNotEmpty) ...[
+                                          const SizedBox(height: 5),
+                                          Row(
+                                            children: [
+                                              Icon(
+                                                Icons.wb_twilight_rounded,
+                                                size: 14,
+                                                color: (isDark
+                                                        ? const Color(
+                                                            0xFFFBBF24)
+                                                        : const Color(
+                                                            0xFFD97706))
+                                                    .withValues(alpha: 0.82),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Text(
+                                                  sunParts.join("  ·  "),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: (isDark
+                                                            ? Colors.white
+                                                            : const Color(
+                                                                0xFF0F172A))
+                                                        .withValues(
+                                                            alpha: 0.56),
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ListenableBuilder(
+                          listenable: NowPlayingService.instance,
+                          builder: (context, _) {
+                            final myTrack = NowPlayingService.instance.current;
+                            final ptTrack =
+                                NowPlayingService.instance.partnerTrack;
+                            final track = myTrack ?? ptTrack;
+                            if (track == null) return const SizedBox.shrink();
+                            final isPartnerTrack =
+                                myTrack == null && ptTrack != null;
+                            final musicColor = isDark
+                                ? const Color(0xFFF472B6)
+                                : const Color(0xFFDB2777);
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _hairline(),
+                                InkWell(
+                                  onTap: () => NowPlayingService.instance
+                                      .openMusicApp(track.packageName),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 9,
+                                    ),
                                     child: Row(
                                       children: [
                                         Icon(
-                                          Icons.wb_sunny_outlined,
+                                          track.isPlaying
+                                              ? Icons.music_note_rounded
+                                              : Icons.pause_circle_outline_rounded,
                                           size: 16,
-                                          color: accent.withValues(alpha: 0.85),
+                                          color: musicColor.withValues(
+                                            alpha: track.isPlaying ? 0.92 : 0.62,
+                                          ),
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            parts.join("  ·  "),
+                                            isPartnerTrack
+                                                ? "ta 在听：${track.displayLabel}"
+                                                : track.displayLabel,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -931,20 +1213,40 @@ class _ProfilePageState extends State<ProfilePage> {
                                               color: (isDark
                                                       ? Colors.white
                                                       : const Color(0xFF0F172A))
-                                                  .withValues(alpha: 0.72),
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                                  .withValues(alpha: 0.78),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: musicColor.withValues(
+                                              alpha: isDark ? 0.18 : 0.10,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            track.shortAppName,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color: musicColor,
                                             ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                ],
-                              );
-                            },
-                          ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -959,7 +1261,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _groupHeader("常用"),
+                  _groupHeader("日常与陪伴"),
                   GlassCard(
                     padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 2),

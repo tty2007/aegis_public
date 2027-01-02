@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aegis · 落笔小记 — 双人协作待办、月历日程与轻陪伴</title>
+  <link rel="icon" href="./logo.png" />
+  <style>
+    :root {
+      --bg: #eff6ff;
+      --bg-elevated: rgba(255, 255, 255, 0.84);
+      --bg-solid: #ffffff;
+      --bg-muted: #f1f5f9;
+      --text: #0f172a;
+      --text-muted: rgba(15, 23, 42, 0.62);
+      --text-subtle: rgba(15, 23, 42, 0.44);
+      --accent: #0284c7;
+      --accent-soft: #38bdf8;
+      --accent-bg: rgba(2, 132, 199, 0.08);
+      --accent-pill-bg: #dbeafe;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(2, 132, 199, 0.24);
+      --shadow-card: 0 22px 54px -20px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.04);
+      --shadow-app-card: 0 8px 22px -10px rgba(15, 23, 42, 0.10), 0 1px 4px rgba(15, 23, 42, 0.04);
+      --shadow-float: 0 32px 80px -22px rgba(2, 132, 199, 0.24), 0 8px 26px rgba(15, 23, 42, 0.10);
+      --green: #059669;
+      --green-soft: #26c297;
+      --amber: #f59e0b;
+      --purple: #8b5cf6;
+      --pink: #ec4899;
+      --wx: #07c160;
+      --red: #ef4444;
+      --grid-line: rgba(15, 23, 42, 0.032);
+    }
+
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --bg-elevated: rgba(21, 31, 50, 0.80);
+      --bg-solid: #151f32;
+      --bg-muted: rgba(15, 23, 42, 0.72);
+      --text: #f8fafc;
+      --text-muted: rgba(248, 250, 252, 0.66);
+      --text-subtle: rgba(248, 250, 252, 0.44);
+      --accent: #38bdf8;
+      --accent-soft: #7dd3fc;
+      --accent-bg: rgba(56, 189, 248, 0.14);
+      --accent-pill-bg: rgba(56, 189, 248, 0.20);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(56, 189, 248, 0.30);
+      --shadow-card: 0 26px 64px -22px rgba(0, 0, 0, 0.56);
+      --shadow-app-card: 0 8px 22px -10px rgba(0, 0, 0, 0.46);
+      --shadow-float: 0 38px 94px -24px rgba(2, 132, 199, 0.34), 0 10px 30px rgba(0, 0, 0, 0.52);
+      --green: #34d399;
+      --green-soft: #34d399;
+      --grid-line: rgba(255, 255, 255, 0.035);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -ms-user-select: none;
+      caret-color: transparent;
+    }
+    html { scroll-behavior: smooth; cursor: default; }
+    a, button { cursor: pointer; }
+    img { -webkit-user-drag: none; user-drag: none; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.55;
+      overflow-x: hidden;
+      transition: background 0.45s cubic-bezier(0.22, 1, 0.36, 1), color 0.35s ease;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶部滚动进度条 */
+    .scroll-progress {
+      position: fixed; top: 0; left: 0; height: 2.5px; width: 0%; z-index: 200;
+      background: linear-gradient(90deg, var(--accent), var(--accent-soft), var(--purple));
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.55); pointer-events: none;
+    }
+
+    /* 极光流体背景 */
+    .aurora-bg { position: fixed; inset: 0; pointer-events: none; z-index: -2; overflow: hidden; }
+    .aurora-bg::before {
+      content: ""; position: absolute; inset: 0;
+      background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 30%, #000 30%, transparent 80%);
+    }
+    .orb { position: absolute; border-radius: 50%; filter: blur(92px); opacity: 0.40; will-change: transform; animation: orbFloat 18s ease-in-out infinite alternate; }
+    [data-theme="dark"] .orb { opacity: 0.25; }
+    .orb-1 { width: 540px; height: 540px; top: -140px; left: -120px; background: radial-gradient(circle, #38bdf8, transparent 70%); }
+    .orb-2 { width: 500px; height: 500px; top: 180px; right: -120px; background: radial-gradient(circle, #a78bfa, transparent 70%); animation-duration: 22s; animation-delay: -5s; }
+    .orb-3 { width: 440px; height: 440px; bottom: -100px; left: 30%; background: radial-gradient(circle, #34d399, transparent 72%); opacity: 0.24; animation-duration: 26s; animation-delay: -9s; }
+    @keyframes orbFloat { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(48px, 34px, 0) scale(1.12); } }
+
+    /* 顶部悬浮液态玻璃导航栏 */
+    .nav-wrap { position: fixed; top: 18px; left: 0; right: 0; z-index: 100; display: flex; justify-content: center; padding: 0 20px; pointer-events: none; }
+    .nav-bar {
+      pointer-events: auto; display: flex; align-items: center; gap: 22px;
+      padding: 8px 10px 8px 14px; border-radius: 999px;
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
+      box-shadow: 0 12px 34px -12px rgba(15, 23, 42, 0.14);
+    }
+    .brand { display: flex; align-items: center; gap: 9px; text-decoration: none; color: var(--text); font-weight: 800; font-size: 15.5px; letter-spacing: -0.02em; white-space: nowrap; }
+    .logo-mark {
+      display: inline-block; object-fit: contain;
+      transition: background 0.35s ease, box-shadow 0.35s ease, padding 0.35s ease;
+    }
+    [data-theme="dark"] .logo-mark {
+      background: rgba(255, 255, 255, 0.96);
+      padding: 3px;
+      box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.36), 0 4px 16px rgba(56, 189, 248, 0.28);
+    }
+    .brand .logo-mark { width: 28px; height: 28px; border-radius: 8px; }
+    .nav-actions { display: flex; align-items: center; gap: 8px; }
+    .theme-btn {
+      width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
+      background: var(--bg-solid); color: #334155; cursor: pointer;
+      position: relative; display: grid; place-items: center; overflow: hidden;
+      transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
+                  border-color 0.28s ease,
+                  background 0.35s ease,
+                  box-shadow 0.35s ease,
+                  color 0.3s ease;
+    }
+    .theme-btn:hover {
+      transform: scale(1.09);
+      border-color: var(--border-strong);
+      box-shadow: 0 6px 18px -6px rgba(2, 132, 199, 0.35);
+    }
+    .theme-btn:active { transform: scale(0.92); }
+    [data-theme="dark"] .theme-btn {
+      color: #fbbf24;
+      background: rgba(30, 41, 59, 0.92);
+      border-color: rgba(251, 191, 36, 0.30);
+      box-shadow: 0 0 18px -6px rgba(251, 191, 36, 0.45);
+    }
+    .theme-btn svg {
+      position: absolute; width: 18px; height: 18px;
+      transition: transform 0.52s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.32s ease;
+      pointer-events: none;
+    }
+    /* 浅色模式下显示月亮（点击切深色），隐藏太阳 */
+    .theme-btn .icon-moon { opacity: 1; transform: rotate(0deg) scale(1); }
+    .theme-btn .icon-sun  { opacity: 0; transform: rotate(-90deg) scale(0.35); }
+    /* 深色模式下显示太阳（点击切浅色），隐藏月亮 */
+    [data-theme="dark"] .theme-btn .icon-moon { opacity: 0; transform: rotate(90deg) scale(0.35); }
+    [data-theme="dark"] .theme-btn .icon-sun  { opacity: 1; transform: rotate(0deg) scale(1); }
+
+    /* 全屏圆形扩散切主题过渡（View Transitions API） */
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) { z-index: 1; }
+    ::view-transition-new(root) { z-index: 2; }
+    .theme-btn.pop::after {
+      content: ""; position: absolute; inset: 0; border-radius: 50%;
+      border: 2px solid currentColor; opacity: 0.65;
+      animation: themeRingPop 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes themeRingPop {
+      from { transform: scale(0.75); opacity: 0.72; }
+      to   { transform: scale(1.65); opacity: 0; }
+    }
+    .btn-primary-sm { text-decoration: none; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, var(--accent), #0369a1); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 8px 20px -6px rgba(2, 132, 199, 0.52); white-space: nowrap; }
+    [data-theme="dark"] .btn-primary-sm { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #061322; }
+
+    /* 右侧数字进度导航 */
+    .chapter-dots {
+      position: fixed; right: 20px; top: 50%; transform: translateY(-50%); z-index: 90;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    }
+    .chapter-dots a {
+      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 7px;
+      font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em; color: var(--text-subtle); opacity: 0.52;
+      padding: 2px 4px;
+      transition: color 0.25s ease, opacity 0.25s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .chapter-dots a::after {
+      content: ""; width: 10px; height: 1.8px; border-radius: 99px;
+      background: currentColor; opacity: 0.45;
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+    .chapter-dots a.active {
+      color: var(--accent); opacity: 1; transform: translateX(-2px);
+    }
+    .chapter-dots a.active::after { width: 22px; opacity: 1; }
+    .chapter-dots a:hover { opacity: 0.92; }
+
+    /* 每功能独占一屏的基础布局（随滚动连续渐显） */
+    .slide {
+      min-height: 100svh;
+      display: flex; align-items: center; justify-content: center;
+      padding: 96px 56px 64px 28px;
+      position: relative;
+    }
+    .slide-inner {
+      width: min(1120px, 100%);
+      display: grid; grid-template-columns: 1.05fr 0.95fr; align-items: center; gap: 56px;
+      will-change: transform, opacity;
+    }
+    .slide-inner.flip .slide-copy { order: 2; }
+    .slide-inner.flip .slide-visual { order: 1; }
+    .slide-inner.center-col {
+      display: flex; flex-direction: column; text-align: center; align-items: center; gap: 26px;
+    }
+
+    /* 文案区排版（防孤字、自然断句） */
+    .step-index {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--accent); padding: 5px 12px; border-radius: 999px;
+      background: var(--accent-bg); border: 1px solid var(--border-strong);
+      margin-bottom: 18px; white-space: nowrap;
+    }
+    .slide-copy h2 {
+      font-size: clamp(30px, 3.4vw, 44px); line-height: 1.2;
+      letter-spacing: -0.03em; font-weight: 800; margin-bottom: 16px;
+      text-wrap: balance;
+    }
+    .slide-copy p.desc {
+      font-size: 16px; color: var(--text-muted); line-height: 1.75;
+      max-width: 480px; margin-bottom: 24px;
+      text-wrap: pretty;
+    }
+    .feature-points { list-style: none; display: flex; flex-direction: column; gap: 11px; }
+    .feature-points li {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 14.5px; font-weight: 500; color: var(--text);
+      line-height: 1.5;
+      opacity: 0; transform: translate3d(-14px, 0, 0);
+      transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .slide.in-view .feature-points li { opacity: 1; transform: translate3d(0, 0, 0); }
+    .slide.in-view .feature-points li:nth-child(2) { transition-delay: 0.08s; }
+    .slide.in-view .feature-points li:nth-child(3) { transition-delay: 0.16s; }
+    .slide.in-view .feature-points li:nth-child(4) { transition-delay: 0.24s; }
+    .pt-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+
+    /* 优雅呼吸悬浮与首屏入场动画 */
+    @keyframes floatSlow {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      50% { transform: translate3d(0, -10px, 0); }
+    }
+    @keyframes floatAlt {
+      0%, 100% { transform: translate3d(0, -6px, 0); }
+      50% { transform: translate3d(0, 6px, 0); }
+    }
+    @keyframes heroRise {
+      from { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.985); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    @keyframes haloPulse {
+      0%, 100% { transform: scale(1); opacity: 0.48; }
+      50% { transform: scale(1.28); opacity: 0.14; }
+    }
+    .phone-frame { animation: floatSlow 6.8s ease-in-out infinite; }
+    .zen-card.day { animation: floatSlow 6.2s ease-in-out infinite; }
+    .zen-card.night { animation: floatAlt 6.8s ease-in-out infinite; }
+    .inbox-stage, .music-stage, .weather-stage { animation: floatSlow 7.2s ease-in-out infinite; }
+    .slide-visual { will-change: transform; }
+    .slide-copy { will-change: transform; }
+    #s1 .slide-inner > * { animation: heroRise 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    #s1 .slide-inner > *:nth-child(2) { animation-delay: 0.08s; }
+    #s1 .slide-inner > *:nth-child(3) { animation-delay: 0.16s; }
+    #s1 .slide-inner > *:nth-child(4) { animation-delay: 0.24s; }
+    #s1 .slide-inner > *:nth-child(5) { animation-delay: 0.32s; }
+    .cta-logo-wrap { position: relative; display: inline-grid; place-items: center; margin-bottom: 18px; }
+    .cta-logo-wrap::before {
+      content: ""; position: absolute; width: 88px; height: 88px; border-radius: 26px;
+      background: radial-gradient(circle, rgba(56,189,248,0.45), transparent 70%);
+      animation: haloPulse 3.2s ease-in-out infinite;
+    }
+    .cta-logo-wrap img { position: relative; z-index: 1; }
+    .inbox-stage, .music-stage, .cta-box { position: relative; overflow: hidden; }
+    .inbox-stage::after, .music-stage::after, .cta-box::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+      background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgba(56,189,248,0.13), transparent 65%);
+      opacity: 0; transition: opacity 0.32s ease;
+    }
+    .inbox-stage:hover::after, .music-stage:hover::after, .cta-box:hover::after { opacity: 1; }
+
+    /* Hero 屏 */
+    .hero-title {
+      font-size: clamp(40px, 5.4vw, 68px); line-height: 1.12;
+      letter-spacing: -0.035em; font-weight: 800;
+      text-wrap: balance;
+    }
+    .gradient-text {
+      background: linear-gradient(115deg, var(--accent) 0%, #6366f1 48%, #ec4899 100%);
+      background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
+      animation: shimmer 7s ease-in-out infinite alternate;
+    }
+    @keyframes shimmer { 0% { background-position: 0% center; } 100% { background-position: 100% center; } }
+    .hero-lead { font-size: clamp(15.5px, 1.6vw, 18px); color: var(--text-muted); max-width: 560px; line-height: 1.75; text-wrap: pretty; }
+    .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+    .btn-hero {
+      text-decoration: none; display: inline-flex; align-items: center; gap: 8px;
+      padding: 14px 28px; border-radius: 16px; font-size: 15px; font-weight: 700;
+      border: 1px solid transparent; transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .btn-hero.primary { background: linear-gradient(135deg, var(--accent), #0369a1); color: #fff; box-shadow: 0 16px 36px -10px rgba(2, 132, 199, 0.56); }
+    [data-theme="dark"] .btn-hero.primary { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #061322; }
+    .btn-hero.primary:hover { transform: translateY(-2px) scale(1.02); }
+    .btn-hero.ghost { background: var(--bg-elevated); color: var(--text); border-color: var(--border); backdrop-filter: blur(12px); }
+    .btn-hero.ghost:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+    .hero-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 38px; margin-top: 8px; }
+    .stat strong { display: block; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .stat span { font-size: 12.5px; color: var(--text-subtle); }
+    .scroll-cue {
+      position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--text-subtle); animation: cueBob 2.2s ease-in-out infinite;
+    }
+    @keyframes cueBob { 0%, 100% { transform: translate(-50%, 0); opacity: 0.55; } 50% { transform: translate(-50%, 7px); opacity: 1; } }
+
+    /* ================= 统一 1:1 实机手机框 + 3D 景深舞台 ================= */
+    .slide-visual {
+      display: flex; justify-content: center; align-items: center;
+      perspective: 1400px; transform-style: preserve-3d;
+    }
+    .phone-frame {
+      width: 318px; height: 656px; border-radius: 46px; padding: 9px;
+      background: linear-gradient(155deg, #1e293b 0%, #0f172a 60%, #1e293b 100%);
+      box-shadow: var(--shadow-float), inset 0 0 0 1.4px rgba(255, 255, 255, 0.22);
+      flex-shrink: 0; transform-style: preserve-3d;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease;
+    }
+    .zen-card, .inbox-stage, .music-stage, .weather-stage, .cta-box {
+      transform-style: preserve-3d;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease, background 0.8s ease;
+    }
+    .phone-frame:hover {
+      box-shadow: 0 42px 98px -22px rgba(2, 132, 199, 0.32), 0 14px 36px rgba(15, 23, 42, 0.16), inset 0 0 0 1.5px rgba(255, 255, 255, 0.30);
+    }
+    .phone-screen {
+      width: 100%; height: 100%; border-radius: 37px; background: #eff6ff;
+      overflow: hidden; display: flex; flex-direction: column; position: relative;
+      padding: 8px 12px 10px; transition: background 0.35s ease;
+      transform: translateZ(8px);
+    }
+    [data-theme="dark"] .phone-screen { background: #0f172a; }
+    .phone-statusbar { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 5px; font-size: 10.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+    .phone-notch { width: 66px; height: 17px; border-radius: 999px; background: #020617; }
+    .app-topbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 2px 2px 9px; }
+    .app-brand { font-size: 15.5px; font-weight: 800; letter-spacing: -0.02em; }
+    .app-tip-pill { display: inline-flex; align-items: center; gap: 4px; padding: 3.5px 10px; border-radius: 999px; background: rgba(255,255,255,0.80); border: 1px solid #bae6fd; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+    [data-theme="dark"] .app-tip-pill { background: rgba(30,41,59,0.78); border-color: rgba(56,189,248,0.35); }
+    .app-bell-ico { justify-self: end; display: grid; place-items: center; color: var(--text); }
+
+    .phone-content { flex: 1; display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
+    .app-card { background: var(--bg-solid); border-radius: 18px; border: 1px solid rgba(15,23,42,0.04); box-shadow: var(--shadow-app-card); }
+    [data-theme="dark"] .app-card { border-color: rgba(255,255,255,0.06); }
+
+    /* 底栏 */
+    .phone-nav {
+      margin-top: auto; height: 50px; border-radius: 25px; padding: 4px;
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      background: rgba(255,255,255,0.88); border: 1px solid rgba(255,255,255,0.85);
+      box-shadow: 0 10px 22px -8px rgba(15,23,42,0.14);
+    }
+    [data-theme="dark"] .phone-nav { background: rgba(30,41,59,0.82); border-color: rgba(255,255,255,0.14); }
+    .nav-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 9px; font-weight: 600; color: #64748b; border-radius: 21px; }
+    [data-theme="dark"] .nav-item { color: rgba(255,255,255,0.48); }
+    .nav-item.active { background: linear-gradient(180deg, #fff, #f0f9ff); color: var(--accent); font-weight: 700; box-shadow: 0 3px 10px rgba(15,23,42,0.06); }
+    [data-theme="dark"] .nav-item.active { background: rgba(56,189,248,0.20); }
+
+    /* 待办页内部 */
+    .todo-summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+    .todo-pct-ring { position: relative; width: 44px; height: 44px; flex-shrink: 0; }
+    .todo-pct-ring svg { transform: rotate(-90deg); }
+    .todo-pct-ring span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; }
+    .scope-row { display: flex; align-items: center; gap: 7px; }
+    .scope-chip { border: 1px solid rgba(15,23,42,0.12); background: var(--bg-solid); border-radius: 8px; padding: 5px 10px; font-size: 10.5px; font-weight: 600; }
+    .scope-chip.active { background: var(--accent-pill-bg); border-color: transparent; font-weight: 700; }
+    .add-bar { padding: 8px 9px; display: flex; align-items: center; gap: 7px; }
+    .add-mock { flex: 1; background: var(--bg-muted); color: var(--text-subtle); border-radius: 11px; padding: 8px 10px; font-size: 11px; }
+    .add-btn-mock { border-radius: 11px; padding: 7px 11px; background: linear-gradient(135deg,#0ea5e9,#0284c7); color: #fff; font-size: 10.5px; font-weight: 700; }
+    .todo-row { padding: 10px 11px 10px 9px; display: flex; align-items: center; gap: 9px; }
+    .todo-bar { width: 3.5px; height: 24px; border-radius: 99px; background: var(--accent); flex-shrink: 0; }
+    .todo-row.done .todo-bar { background: #cbd5e1; }
+    .todo-chk { width: 19px; height: 19px; border-radius: 6px; border: 1.6px solid #cbd5e1; display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 800; flex-shrink: 0; }
+    .todo-chk.checked { background: var(--green-soft); border-color: var(--green-soft); }
+    .todo-title { font-size: 11.5px; font-weight: 500; }
+    .todo-row.done .todo-title { text-decoration: line-through; color: var(--text-subtle); }
+    .todo-meta { font-size: 9.5px; color: var(--accent); margin-top: 1px; }
+    .todo-row.done .todo-meta { color: var(--text-subtle); }
+
+    /* 月历页内部 */
+    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+    .cal-wd { text-align: center; font-size: 9px; font-weight: 700; color: var(--text-subtle); padding-bottom: 2px; }
+    .cal-day { aspect-ratio: 1/1.08; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .cal-day.muted { opacity: 0.25; }
+    .cal-day.selected { background: var(--accent); color: #fff; }
+    .cal-day .lun { font-size: 7px; font-weight: 500; opacity: 0.68; }
+    .cal-day .lun.fest { color: var(--accent); opacity: 1; font-weight: 700; }
+    .cal-day.selected .lun { color: inherit; opacity: 0.9; }
+    .cal-day .flag { position: absolute; top: 1px; right: 2px; font-size: 6px; font-weight: 800; }
+    .cal-day .dots { position: absolute; bottom: 2px; display: flex; gap: 2px; }
+    .cal-day .dots i { width: 3.5px; height: 3.5px; border-radius: 50%; display: block; }
+
+    /* 番茄钟双表盘并排 */
+    .zen-pair { display: flex; gap: 22px; flex-wrap: wrap; justify-content: center; }
+    .zen-card {
+      width: 246px; border-radius: 34px; padding: 26px 18px 22px;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      box-shadow: var(--shadow-float);
+    }
+    .zen-card.day { background: #f1f7ff; color: #0f172a; border: 1px solid rgba(2,132,199,0.16); }
+    .zen-card.night { background: #04070f; color: #f8fafc; border: 1px solid rgba(56,189,248,0.28); }
+    .zen-dial-wrap { width: 204px; height: 204px; position: relative; display: grid; place-items: center; }
+    .zen-dial-wrap canvas { width: 204px; height: 204px; display: block; }
+    .zen-dial-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+    .zen-time { font-size: 31px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .zen-state { font-size: 11px; font-weight: 700; color: #0284c7; }
+    .zen-card.night .zen-state { color: #38bdf8; }
+    .zen-tag { font-size: 11.5px; font-weight: 700; opacity: 0.68; }
+
+    /* 收件箱自动演示舞台 */
+    .inbox-stage {
+      width: min(460px, 100%); background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: 28px; padding: 22px; backdrop-filter: blur(18px); box-shadow: var(--shadow-card);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .inbox-item { display: flex; gap: 12px; padding: 15px; border-radius: 18px; border: 1px solid var(--border); background: var(--bg-solid); }
+    .inbox-item.rx { background: rgba(2,132,199,0.08); border-color: rgba(2,132,199,0.26); }
+    .inbox-av { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; font-size: 18px; position: relative; background: var(--bg); border: 1px solid var(--border); flex-shrink: 0; }
+    .dir-badge { position: absolute; right: -5px; bottom: -4px; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 5px; color: #fff; background: #64748b; }
+    .dir-badge.in { background: var(--accent); }
+    .ack-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; margin-top: 8px; transition: color 0.3s ease; }
+    .ack-badge.ok { color: var(--green); }
+    .ack-badge.wait { color: var(--text-subtle); }
+
+    /* 音乐联动宽屏舞台 */
+    .music-stage {
+      width: min(460px, 100%); padding: 30px 26px; border-radius: 30px;
+      background: linear-gradient(140deg, rgba(236,72,153,0.12), rgba(139,92,246,0.12));
+      border: 1px solid rgba(236,72,153,0.26); box-shadow: var(--shadow-card);
+      display: flex; flex-direction: column; gap: 22px; backdrop-filter: blur(18px);
+    }
+    .music-row { display: flex; align-items: center; gap: 18px; }
+    .eq { display: flex; align-items: flex-end; gap: 4px; height: 42px; width: 42px; flex-shrink: 0; }
+    .eq span { flex: 1; border-radius: 4px; background: linear-gradient(180deg, var(--pink), var(--purple)); animation: eqBounce 0.85s ease-in-out infinite alternate; }
+    .eq span:nth-child(2) { animation-delay: -0.25s; }
+    .eq span:nth-child(3) { animation-delay: -0.55s; }
+    .eq span:nth-child(4) { animation-delay: -0.15s; }
+    @keyframes eqBounce { from { height: 22%; } to { height: 100%; } }
+    .music-pills { display: flex; gap: 10px; flex-wrap: wrap; }
+    .music-pill { padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-solid); color: var(--text-muted); transition: all 0.35s ease; }
+    .music-pill.active { background: var(--pink); color: #fff; border-color: transparent; box-shadow: 0 8px 20px -6px rgba(236,72,153,0.65); }
+
+    /* 天气粒子大舞台 */
+    .weather-stage {
+      width: min(500px, 100%); height: 320px; border-radius: 30px; overflow: hidden;
+      padding: 24px; display: flex; flex-direction: column; justify-content: space-between;
+      color: #fff; position: relative; box-shadow: var(--shadow-float);
+      background: linear-gradient(160deg, #0c1f3e 0%, #163b6e 100%);
+      transition: background 0.8s ease;
+    }
+    .weather-stage.rain { background: linear-gradient(160deg, #1e293b 0%, #334155 100%); }
+    .weather-stage.snow { background: linear-gradient(160deg, #334155 0%, #64748b 100%); }
+    .weather-stage.sunset { background: linear-gradient(160deg, #7c2d12 0%, #ea580c 52%, #fbbf24 100%); }
+    .weather-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .wx-row { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+    .aqi-badge { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(16,185,129,0.24); border: 1px solid rgba(52,211,153,0.45); color: #a7f3d0; }
+    .wx-tag { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.24); backdrop-filter: blur(8px); }
+    .wx-tag.active { background: rgba(255,255,255,0.34); }
+
+    /* 我的页内部 */
+    .prof-label { font-size: 10.5px; font-weight: 700; color: var(--text-subtle); padding: 2px 5px 0; }
+    .prof-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 9px; }
+    .prof-avatar { width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg,#38bdf8,#0284c7); color: #fff; font-size: 16px; font-weight: 800; display: grid; place-items: center; flex-shrink: 0; }
+    .prof-sync { margin-left: auto; border: 1px solid #bae6fd; background: rgba(224,242,254,0.68); color: var(--accent); border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 700; }
+    .prof-row { display: flex; align-items: center; justify-content: space-between; padding: 11px 13px; font-size: 12px; font-weight: 500; }
+    .prof-div { height: 1px; background: var(--border); margin: 0 13px; }
+    .swatch-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-top: 20px; }
+    .swatch { border-radius: 14px; padding: 10px 6px; text-align: center; color: #fff; font-size: 12px; font-weight: 700; }
+    .swatch small { display: block; font-size: 10px; font-weight: 500; opacity: 0.86; margin-top: 2px; }
+
+    /* 末尾 CTA */
+    .cta-box {
+      width: min(760px, 100%); text-align: center; padding: 64px 30px; border-radius: 36px;
+      background: linear-gradient(135deg, rgba(2,132,199,0.12), rgba(139,92,246,0.12));
+      border: 1px solid var(--border-strong); backdrop-filter: blur(18px);
+    }
+
+    @media (max-width: 920px) {
+      .chapter-dots { display: none; }
+      .slide { padding: 88px 18px 56px; }
+      .slide-inner { grid-template-columns: 1fr; gap: 36px; text-align: center; }
+      .slide-inner.flip .slide-copy { order: 1; }
+      .slide-inner.flip .slide-visual { order: 2; }
+      .slide-copy p.desc { margin-left: auto; margin-right: auto; }
+      .feature-points { align-items: center; }
+      .zen-card { width: 210px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scroll-progress" id="scrollProgress"></div>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- 顶部悬浮液态玻璃导航栏 -->
+  <div class="nav-wrap">
+    <nav class="nav-bar">
+      <a class="brand" href="#s1"><img class="logo-mark" src="./logo.png" alt="Aegis Logo" /><span>Aegis · 落笔小记</span></a>
+      <div class="nav-actions">
+        <button class="theme-btn" id="themeBtn" aria-label="切换浅色或深色主题" title="切换浅色 / 深色主题">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            <path d="M18.5 4.5v2M17.5 5.5h2" stroke-width="1.6"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.93 4.93l1.56 1.56M17.51 17.51l1.56 1.56M2.5 12h2.2M19.3 12h2.2M4.93 19.07l1.56-1.56M17.51 6.49l1.56-1.56"/>
+          </svg>
+        </button>
+        <a class="btn-primary-sm" href="#s9">立即下载</a>
+      </div>
+    </nav>
+  </div>
+
+  <!-- 右侧数字进度导航 -->
+  <nav class="chapter-dots" id="chapterDots" aria-label="页面章节导航">
+    <a href="#s1" class="active" title="首页">01</a>
+    <a href="#s2" title="日常待办">02</a>
+    <a href="#s3" title="月历与年视图">03</a>
+    <a href="#s4" title="番茄钟">04</a>
+    <a href="#s5" title="双人收件箱">05</a>
+    <a href="#s6" title="音乐联动">06</a>
+    <a href="#s7" title="多源天气">07</a>
+    <a href="#s8" title="我的与隐私">08</a>
+    <a href="#s9" title="下载">09</a>
+  </nav>
+
+  <!-- 屏 1：Hero 首屏 -->
+  <section class="slide" id="s1">
+    <div class="slide-inner center-col">
+      <h1 class="hero-title">
+        把日常待办，<br />
+        过成有回应的<span class="gradient-text">温柔陪伴</span>
+      </h1>
+      <p class="hero-lead">
+        专为重要的人准备的日常待办与轻陪伴软件。<br />
+        向下滚动，逐屏看看每一页的真实界面与贴心细节。
+      </p>
+      <div class="hero-cta">
+        <a class="btn-hero primary" href="https://github.com/tty2007/aegis_public/releases" target="_blank" rel="noopener">GitHub 下载 →</a>
+        <a class="btn-hero ghost" href="https://gitee.com/Tong_Personal/aegis_public/releases" target="_blank" rel="noopener">Gitee 国内镜像</a>
+      </div>
+      <div class="hero-stats">
+        <div class="stat"><strong>双人实时同步</strong><span>待办、日程与提醒即时送达</span></div>
+        <div class="stat"><strong>轻敲与回执</strong><span>发出关心，看得到对方已收到</span></div>
+        <div class="stat"><strong>专注番茄钟</strong><span>金色表盘与全屏黑夜沉浸模式</span></div>
+      </div>
+    </div>
+    <div class="scroll-cue"><span>向下滚动浏览每个功能</span><span>↓</span></div>
+  </section>
+
+  <!-- 屏 2：日常待办 -->
+  <section class="slide" id="s2">
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="step-index">01 · 日常待办</span>
+        <h2>清爽任务清单，<br />也能安静看彼此进度</h2>
+        <p class="desc">简洁干净的待办清单，完成多少一目了然。随时切到对方页面看看 ta 今天的进度，互相鼓励但不打扰。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot"></span>支持清单与卡片两种排列方式</li>
+          <li><span class="pt-dot"></span>未完成与已完成自动分开，清爽好找</li>
+          <li><span class="pt-dot"></span>支持定时间提醒，也能直接说话记下来</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <div class="phone-statusbar"><span>16:03</span><div class="phone-notch"></div><span>5G 98%</span></div>
+            <div class="app-topbar"><span class="app-brand">Aegis</span><span class="app-tip-pill">✨ 今天也要元气满满！</span><span class="app-bell-ico">🔔</span></div>
+            <div class="phone-content">
+              <div class="app-card todo-summary">
+                <div class="todo-pct-ring">
+                  <svg width="44" height="44" viewBox="0 0 48 48">
+                    <defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs>
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="4.2"/>
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="url(#tg)" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="125.66" stroke-dashoffset="47.7"/>
+                  </svg>
+                  <span>62%</span>
+                </div>
+                <div><strong style="font-size:15px;">日常待办</strong><div style="font-size:10.5px;color:var(--text-subtle);">已完成 5 / 8 项</div></div>
+              </div>
+              <div class="scope-row"><span class="scope-chip active">✓ 我的待办</span><span class="scope-chip">搭档的</span></div>
+              <div class="app-card add-bar"><div class="add-mock">在我这儿记一条新待办</div><div class="add-btn-mock">＋ 添加</div></div>
+              <div class="app-card todo-row"><span class="todo-bar"></span><span class="todo-chk"></span><div><div class="todo-title">结课论文终稿排版</div><div class="todo-meta">◷ 截止 · 01-20 00:00</div></div></div>
+              <div class="app-card todo-row"><span class="todo-bar"></span><span class="todo-chk"></span><div><div class="todo-title">晚 8 点一起番茄钟专注</div><div class="todo-meta">◷ 截止 · 今日 20:00</div></div></div>
+              <div class="app-card todo-row"><span class="todo-bar"></span><span class="todo-chk"></span><div><div class="todo-title">剪辑活动记录视频</div></div></div>
+              <div class="app-card todo-row done"><span class="todo-bar"></span><span class="todo-chk checked">✓</span><div><div class="todo-title">整理本周学习笔记</div><div class="todo-meta">◷ 已完成 · 2026-12-30 23:59</div></div></div>
+              <div class="app-card todo-row done"><span class="todo-bar"></span><span class="todo-chk checked">✓</span><div><div class="todo-title">反馈规范修订意见</div><div class="todo-meta">◷ 已完成 · 2026-12-25 16:00</div></div></div>
+            </div>
+            <div class="phone-nav">
+              <div class="nav-item active"><span>☑</span>待办</div>
+              <div class="nav-item"><span>📅</span>月历</div>
+              <div class="nav-item"><span>⏱</span>番茄钟</div>
+              <div class="nav-item"><span>👤</span>我的</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 3：月历与年视图 -->
+  <section class="slide" id="s3">
+    <div class="slide-inner flip">
+      <div class="slide-copy">
+        <span class="step-index">02 · 月历 &amp; 年视图</span>
+        <h2>农历、节气与休班，<br />一屏尽收眼底</h2>
+        <p class="desc">没网也能随时看农历、节气和法定放假调休。橙点是自己的日程，紫点是对方的日程，安排一目了然。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot"></span>双指一捏就能看全年，点月份立刻展开</li>
+          <li><span class="pt-dot"></span>可自由切换看自己、看对方或合在一起看</li>
+          <li><span class="pt-dot"></span>左右滑换月份跟手又顺滑</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <div class="phone-statusbar"><span>16:03</span><div class="phone-notch"></div><span>5G 98%</span></div>
+            <div class="app-topbar"><span class="app-brand">Aegis</span><span class="app-tip-pill">✨ 相识第 365 天</span><span class="app-bell-ico">🔔</span></div>
+            <div class="phone-content">
+              <div class="app-card" style="padding:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:14px;">2027年1月</strong>
+                  <span style="font-size:10px;color:var(--accent);font-weight:700;">橙：本人 · 紫：搭档</span>
+                </div>
+                <div class="cal-grid"><div class="cal-wd">一</div><div class="cal-wd">二</div><div class="cal-wd">三</div><div class="cal-wd">四</div><div class="cal-wd">五</div><div class="cal-wd">六</div><div class="cal-wd">日</div></div>
+                <div class="cal-grid" id="calDays"></div>
+              </div>
+              <div class="app-card" style="padding:13px 14px;">
+                <strong style="font-size:12.5px;">1月1日 · 元旦 · 共 2 项安排</strong>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;line-height:1.9;">
+                  <span style="color:var(--amber);">●</span> 跨年烟花散步（我）<br />
+                  <span style="color:var(--purple);">●</span> 拍一张新年合照（搭档）
+                </div>
+              </div>
+            </div>
+            <div class="phone-nav">
+              <div class="nav-item"><span>☑</span>待办</div>
+              <div class="nav-item active"><span>📅</span>月历</div>
+              <div class="nav-item"><span>⏱</span>番茄钟</div>
+              <div class="nav-item"><span>👤</span>我的</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 4：天文台番茄钟 -->
+  <section class="slide" id="s4">
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="step-index" style="color:var(--purple);background:rgba(139,92,246,0.12);border-color:rgba(139,92,246,0.28);">03 · 天文台番茄钟</span>
+        <h2>金色彗星扫秒，<br />把专注做成一种仪式</h2>
+        <p class="desc">开始专注后，数字温柔放大、金色指针沿表盘缓缓扫过，伴随柔和光晕呼吸。想更安静，还能一键切到全屏黑夜模式。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot" style="background:var(--purple);"></span>时间数字会像翻页一样顺滑滚动</li>
+          <li><span class="pt-dot" style="background:var(--purple);"></span>点一下重置，指针会温柔倒转回起点</li>
+          <li><span class="pt-dot" style="background:var(--purple);"></span>手机屏幕朝下扣在桌上，自动开始专注</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="zen-pair">
+          <div class="zen-card day">
+            <div class="zen-dial-wrap">
+              <canvas id="zenDayCanvas"></canvas>
+              <div class="zen-dial-center">
+                <div class="zen-time" id="zenDayTime">25:00</div>
+                <div class="zen-state">深度心流中</div>
+              </div>
+            </div>
+            <span class="zen-tag">日间 · 冰蓝表盘</span>
+          </div>
+          <div class="zen-card night">
+            <div class="zen-dial-wrap">
+              <canvas id="zenNightCanvas"></canvas>
+              <div class="zen-dial-center">
+                <div class="zen-time" id="zenNightTime">25:00</div>
+                <div class="zen-state">深度心流中</div>
+              </div>
+            </div>
+            <span class="zen-tag">全屏 · 沉浸黑夜</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 5：双人收件箱与天气回执 -->
+  <section class="slide" id="s5">
+    <div class="slide-inner flip">
+      <div class="slide-copy">
+        <span class="step-index" style="color:var(--green);background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.28);">04 · 实时双人闭环</span>
+        <h2>发出的每一句关心，<br />都有「已收到」的回应</h2>
+        <p class="desc">看到对方那边下雨降温，一键发一句提醒。对方点下「收到」后，你这边立刻就能看到绿色回执，心里更踏实。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot" style="background:var(--green);"></span>发送后对方手机马上弹窗并轻轻震动</li>
+          <li><span class="pt-dot" style="background:var(--green);"></span>发出的消息清楚显示「等待确认 / 已收到」</li>
+          <li><span class="pt-dot" style="background:var(--green);"></span>自带冷却时间，不怕手滑连发打扰</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="inbox-stage">
+          <div class="inbox-item">
+            <div class="inbox-av">💌<span class="dir-badge">发出</span></div>
+            <div style="flex:1;">
+              <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;"><span>已发送天气提醒</span><span style="font-size:11px;color:var(--text-subtle);font-weight:500;">刚刚</span></div>
+              <p style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">看你那边下雨啦，出门记得带伞哦</p>
+              <div class="ack-badge ok" id="autoAckLabel">✓ 对方已收到</div>
+            </div>
+          </div>
+          <div class="inbox-item rx">
+            <div class="inbox-av">☂️<span class="dir-badge in">收到</span></div>
+            <div style="flex:1;">
+              <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;"><span>收到搭档的天气提醒</span><span style="font-size:11px;color:var(--text-subtle);font-weight:500;">刚刚</span></div>
+              <p style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">哈尔滨降温了，记得多穿一点哦</p>
+              <div style="font-size:11.5px;font-weight:700;color:var(--accent);margin-top:8px;">● 实时送达 · 轻震动提醒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 6：三平台音乐联动 -->
+  <section class="slide" id="s6">
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="step-index" style="color:var(--pink);background:rgba(236,72,153,0.12);border-color:rgba(236,72,153,0.28);">05 · 音乐联动</span>
+        <h2>不用打扰，<br />也知道 ta 此刻在听什么</h2>
+        <p class="desc">只会同步音乐软件里的歌名，绝不读取聊天、短信等其他通知，既安心又有陪伴感。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot" style="background:var(--pink);"></span>支持汽水音乐、网易云音乐、QQ音乐</li>
+          <li><span class="pt-dot" style="background:var(--pink);"></span>在个人页直接看到 ta 正在听的歌</li>
+          <li><span class="pt-dot" style="background:var(--pink);"></span>默认关闭，需要时自己在设置里打开</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="music-stage">
+          <div class="music-row">
+            <div class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+            <div>
+              <strong id="trackTitle" style="font-size:19px;display:block;">ta 在听：稻香 · 周杰伦</strong>
+              <span id="trackSub" style="font-size:13.5px;color:var(--text-muted);">汽水音乐 · 实时同步中</span>
+            </div>
+          </div>
+          <div class="music-pills" id="musicPills">
+            <span class="music-pill active">汽水音乐</span>
+            <span class="music-pill">网易云音乐</span>
+            <span class="music-pill">QQ音乐</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 7：多源天气与粒子动效 -->
+  <section class="slide" id="s7">
+    <div class="slide-inner flip">
+      <div class="slide-copy">
+        <span class="step-index">06 · 多源天气 &amp; 动效</span>
+        <h2>市与区精准定位，<br />把阴晴雨雪带进界面</h2>
+        <p class="desc">不用开启精确位置，也能互相了解所在城市的冷暖阴晴、空气质量和日出日落，快下雨时还会贴心提醒带伞。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot"></span>位置模糊处理，只显示到城市和区</li>
+          <li><span class="pt-dot"></span>自动提醒日出日落时间与降雨概率</li>
+          <li><span class="pt-dot"></span>晴夜、细雨、初雪、日落都有对应动态画面</li>
+          <li><span class="pt-dot"></span>还有更多天气效果等你探索</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="weather-stage" id="weatherStage">
+          <canvas id="weatherCanvas"></canvas>
+          <div class="wx-row">
+            <div>
+              <strong style="font-size:21px;" id="wxTitle">哈尔滨市 南岗区 · 晴夜 -16°C</strong><br />
+              <span style="font-size:13px;opacity:0.86;" id="wxSun">距日出还有 28 分钟</span>
+            </div>
+            <span class="aqi-badge" id="wxAqi">空气优 · AQI 36</span>
+          </div>
+          <div class="wx-row" id="wxTags" style="justify-content:flex-start;">
+            <span class="wx-tag active">晴夜</span>
+            <span class="wx-tag">细雨</span>
+            <span class="wx-tag">初雪</span>
+            <span class="wx-tag">黄金日落</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 8：我的、关系主题与隐私安全 -->
+  <section class="slide" id="s8">
+    <div class="slide-inner">
+      <div class="slide-copy">
+        <span class="step-index" style="color:var(--wx);background:rgba(7,193,96,0.12);border-color:rgba(7,193,96,0.28);">07 · 空间与安全</span>
+        <h2>双人空间井然有序，<br />隐私边界透明可控</h2>
+        <p class="desc">支持微信一键登录，也能和邮箱账号绑在一起共用数据。私密空间只有你和绑定的人才能看到彼此的内容。</p>
+        <ul class="feature-points">
+          <li><span class="pt-dot" style="background:var(--wx);"></span>微信与邮箱随时互通，换手机数据不丢</li>
+          <li><span class="pt-dot" style="background:var(--wx);"></span>多种关系主题可按心情自由切换</li>
+          <li><span class="pt-dot" style="background:var(--wx);"></span>重要权限默认关闭，一切由你做主</li>
+        </ul>
+      </div>
+      <div class="slide-visual">
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <div class="phone-statusbar"><span>16:03</span><div class="phone-notch"></div><span>5G 98%</span></div>
+            <div class="app-topbar"><span class="app-brand">Aegis</span><span class="app-tip-pill">✨ 欢迎回来</span><span class="app-bell-ico">🔔</span></div>
+            <div class="phone-content">
+              <div class="prof-label">账号与二人空间</div>
+              <div class="app-card">
+                <div class="prof-head">
+                  <div class="prof-avatar">落</div>
+                  <div><strong style="font-size:13.5px;">小落 ›</strong><div style="font-size:10px;color:var(--text-subtle);">demo@aegis.app</div></div>
+                  <span class="prof-sync">↻ 立即同步</span>
+                </div>
+                <div style="padding:0 12px 10px;display:flex;gap:6px;">
+                  <span class="scope-chip" style="border-radius:999px;padding:2px 9px;font-size:10px;">＋ 状态</span>
+                  <span style="background:var(--bg-muted);color:var(--text-subtle);border-radius:999px;padding:2px 9px;font-size:10px;">搭档：认真学习中</span>
+                </div>
+                <div class="prof-div"></div>
+                <div class="prof-row"><span>搭档备注</span><span style="color:var(--text-subtle);font-size:10.5px;">未设置 ✎</span></div>
+                <div class="prof-div"></div>
+                <div class="prof-row"><span>云端空间与配对</span><span style="color:var(--text-subtle);font-size:10.5px;">已绑定「搭档」 ›</span></div>
+              </div>
+              <div class="prof-label">日常与陪伴</div>
+              <div class="app-card">
+                <div class="prof-row"><span>消息收件箱</span><span style="color:var(--text-subtle);font-size:10.5px;">查看全部 ›</span></div>
+                <div class="prof-div"></div>
+                <div class="prof-row"><span>贴士与重要日子</span><span style="color:var(--text-subtle);font-size:10.5px;">自定义语录 ›</span></div>
+              </div>
+              <div class="app-card"><div class="prof-row"><span>设置</span><span style="color:var(--text-subtle);font-size:10.5px;">提醒、外观与关于 ›</span></div></div>
+            </div>
+            <div class="phone-nav">
+              <div class="nav-item"><span>☑</span>待办</div>
+              <div class="nav-item"><span>📅</span>月历</div>
+              <div class="nav-item"><span>⏱</span>番茄钟</div>
+              <div class="nav-item active"><span>👤</span>我的</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 9：下载收尾 -->
+  <section class="slide" id="s9">
+    <div class="slide-inner center-col">
+      <div class="cta-box">
+        <div class="cta-logo-wrap">
+          <img class="logo-mark" src="./logo.png" alt="Aegis" style="width:64px;height:64px;border-radius:18px;" />
+        </div>
+        <h2 style="font-size:clamp(26px,3.2vw,40px);font-weight:800;letter-spacing:-0.03em;margin-bottom:14px;text-wrap:balance;">准备好开始你的「落笔小记」了吗？</h2>
+        <p style="font-size:16px;color:var(--text-muted);margin-bottom:30px;text-wrap:pretty;">立即下载安卓最新测试版，和重要的人一起开启日常同步与温柔陪伴。</p>
+        <div class="hero-cta">
+          <a class="btn-hero primary" href="https://github.com/tty2007/aegis_public/releases" target="_blank" rel="noopener">从 GitHub 下载</a>
+          <a class="btn-hero ghost" href="https://gitee.com/Tong_Personal/aegis_public/releases" target="_blank" rel="noopener">从 Gitee 下载</a>
+        </div>
+      </div>
+      <p style="font-size:13px;color:var(--text-subtle);">Aegis · 落笔小记 · 陪你记好每一天</p>
+    </div>
+  </section>
+
+  <script>
+    // 1. 浅色 / 深色主题切换（旋转缩放图标 + 按钮波纹 + 圆形扩散全屏过渡）
+    const html = document.documentElement;
+    const themeBtn = document.getElementById("themeBtn");
+    themeBtn.addEventListener("click", (e) => {
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      themeBtn.classList.remove("pop");
+      void themeBtn.offsetWidth;
+      themeBtn.classList.add("pop");
+
+      const applyTheme = () => html.setAttribute("data-theme", next);
+
+      if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        applyTheme();
+        return;
+      }
+
+      const r = themeBtn.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      const transition = document.startViewTransition(applyTheme);
+      transition.ready.then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 560,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          }
+        );
+      });
+    });
+
+    // 2. 顶部滚动进度条 + 随滚动连续渐显动态效果 + 右侧数字章节同步
+    const progressEl = document.getElementById("scrollProgress");
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const dots = document.querySelectorAll("#chapterDots a");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function updateScrollEffects() {
+      const vh = window.innerHeight || 1;
+      const max = document.documentElement.scrollHeight - vh;
+      progressEl.style.width = (max > 0 ? (window.scrollY / max) * 100 : 0) + "%";
+
+      let activeIdx = 0;
+      let minDist = Infinity;
+
+      slides.forEach((slide, idx) => {
+        const rect = slide.getBoundingClientRect();
+        const centerDist = (rect.top + rect.height / 2) - vh / 2;
+        const absDist = Math.abs(centerDist);
+        if (absDist < minDist) {
+          minDist = absDist;
+          activeIdx = idx;
+        }
+
+        if (reduceMotion) return;
+        const inner = slide.querySelector(".slide-inner");
+        if (!inner) return;
+
+        // 归一化距离：0 = 正居视口中央，1 = 离开约 0.85 屏
+        const norm = Math.min(1, absDist / (vh * 0.85));
+        const vis = 1 - norm;
+        const eased = 1 - Math.pow(1 - vis, 2.2);
+
+        // 首屏在顶部、末屏在底部时，始终 100% 清晰无偏移
+        const isFirstPinned = idx === 0 && window.scrollY < 48;
+        const isLastPinned = idx === slides.length - 1 && window.scrollY >= max - 64;
+        const finalVis = (isFirstPinned || isLastPinned) ? 1 : eased;
+        const opacity = 0.08 + 0.92 * finalVis;
+        const dir = centerDist >= 0 ? 1 : -1;
+        const translateY = (1 - finalVis) * (dir > 0 ? 54 : -28);
+        const scale = 0.955 + 0.045 * finalVis;
+
+        inner.style.opacity = opacity.toFixed(3);
+        inner.style.transform = `translate3d(0, ${translateY.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+
+        // 文案与展示框错层视差 + 3D 景深翻转入场
+        const copyEl = slide.querySelector(".slide-copy");
+        const visEl = slide.querySelector(".slide-visual");
+        if (copyEl && visEl) {
+          const parallax = Math.max(-1, Math.min(1, centerDist / vh));
+          const flipSign = slide.querySelector(".slide-inner.flip") ? -1 : 1;
+          const rotY = parallax * 13 * flipSign;
+          const rotX = -parallax * 7;
+          const zShift = -Math.abs(parallax) * 48;
+          copyEl.style.transform = `translate3d(0, ${(parallax * 24).toFixed(1)}px, 0)`;
+          visEl.style.transform = `perspective(1400px) translate3d(0, ${(parallax * -30).toFixed(1)}px, ${zShift.toFixed(1)}px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+        }
+        slide.classList.toggle("in-view", finalVis > 0.32);
+      });
+
+      if (window.scrollY >= max - 64) activeIdx = slides.length - 1;
+      dots.forEach((d, i) => d.classList.toggle("active", i === activeIdx));
+    }
+
+    // 鼠标悬停 3D 立体倾斜 + 高光跟随
+    if (!reduceMotion) {
+      document.querySelectorAll(".phone-frame, .zen-card, .inbox-stage, .music-stage, .weather-stage, .cta-box").forEach((el) => {
+        el.addEventListener("pointermove", (e) => {
+          if (window.innerWidth <= 920) return;
+          const r = el.getBoundingClientRect();
+          const px = (e.clientX - r.left) / r.width;
+          const py = (e.clientY - r.top) / r.height;
+          el.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
+          el.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+          const rx = (py - 0.5) * -14;
+          const ry = (px - 0.5) * 16;
+          el.style.animationPlayState = "paused";
+          el.style.transform = `perspective(1100px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateZ(14px) scale(1.02)`;
+        }, { passive: true });
+        el.addEventListener("pointerleave", () => {
+          el.style.transform = "";
+          el.style.animationPlayState = "running";
+        }, { passive: true });
+      });
+    }
+
+    let scrollTicking = false;
+    function onScrollFrame() {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(() => {
+        updateScrollEffects();
+        scrollTicking = false;
+      });
+    }
+    window.addEventListener("scroll", onScrollFrame, { passive: true });
+    window.addEventListener("resize", onScrollFrame, { passive: true });
+    updateScrollEffects();
+
+    // 4. 月历高清渲染
+    const calDays = document.getElementById("calDays");
+    const lunarShort = ["初一","初二","初三","初四","初五","初六","初七","初八","初九","初十","十一","十二","十三","十四","十五","十六","十七","十八","十九","二十","廿一","廿二","廿三","廿四","廿五","廿六","廿七","廿八","廿九","三十","初一"];
+    const janFests = { 1: ["元旦", "rest"], 2: ["廿五", "rest"], 3: ["廿六", "rest"], 5: ["小寒", ""], 20: ["大寒", ""] };
+    const janEvents = { 1: ["me", "pt"], 5: ["me"], 14: ["pt"], 20: ["me"] };
+    for (let i = 0; i < 4; i++) { const e = document.createElement("div"); e.className = "cal-day muted"; calDays.appendChild(e); }
+    for (let d = 1; d <= 31; d++) {
+      const c = document.createElement("div"); c.className = "cal-day" + (d === 1 ? " selected" : "");
+      const f = janFests[d], ev = janEvents[d] || [];
+      const fl = f && f[1] === "rest" ? `<span class="flag" style="color:${d === 1 ? "inherit" : "var(--green)"}">休</span>` : "";
+      const dt = ev.length ? `<span class="dots">${ev.map((w) => `<i style="background:${d === 1 ? "currentColor" : (w === "me" ? "var(--amber)" : "var(--purple)")}"></i>`).join("")}</span>` : "";
+      c.innerHTML = `${fl}<span>${d}</span><span class="lun ${f ? "fest" : ""}">${f ? f[0] : lunarShort[(d + 1) % 30]}</span>${dt}`;
+      calDays.appendChild(c);
+    }
+
+    // 5. 收件箱回执自动循环演示
+    const autoAckLabel = document.getElementById("autoAckLabel");
+    let ackOn = true;
+    setInterval(() => {
+      ackOn = !ackOn;
+      autoAckLabel.className = "ack-badge " + (ackOn ? "ok" : "wait");
+      autoAckLabel.textContent = ackOn ? "✓ 对方已收到" : "⏳ 等待对方确认";
+    }, 3200);
+
+    // 6. 音乐联动自动轮播
+    const musicTracks = [["汽水音乐", "稻香 · 周杰伦"], ["网易云音乐", "晴天 · 周杰伦"], ["QQ音乐", "七里香 · 周杰伦"]];
+    const musicPills = document.querySelectorAll("#musicPills .music-pill");
+    let mIdx = 0;
+    setInterval(() => {
+      mIdx = (mIdx + 1) % musicTracks.length;
+      document.getElementById("trackTitle").textContent = `ta 在听：${musicTracks[mIdx][1]}`;
+      document.getElementById("trackSub").textContent = `${musicTracks[mIdx][0]} · 实时同步中`;
+      musicPills.forEach((p, i) => p.classList.toggle("active", i === mIdx));
+    }, 3500);
+
+    // 7. 天气粒子自动演示
+    const wxStage = document.getElementById("weatherStage"), wxCanvas = document.getElementById("weatherCanvas"), wxCtx = wxCanvas.getContext("2d");
+    const wxModes = ["clear", "rain", "snow", "sunset"];
+    const wxMeta = {
+      clear: ["哈尔滨市 南岗区 · 晴夜 -16°C", "距日出还有 28 分钟", "空气优 · AQI 36", "rgba(16,185,129,0.24)"],
+      rain: ["杭州市 西湖区 · 细雨 14°C", "2 小时后降雨概率 70%，记得带伞", "空气优 · AQI 28", "rgba(16,185,129,0.24)"],
+      snow: ["哈尔滨市 道里区 · 初雪 -9°C", "今日 16:08 日落 · 注意防滑", "空气良 · AQI 62", "rgba(14,165,233,0.28)"],
+      sunset: ["北京市 海淀区 · 黄金日落 6°C", "刚刚日落 · 17:04", "空气优 · AQI 41", "rgba(16,185,129,0.24)"],
+    };
+    let wxIdx = 0, wxMode = "clear", particles = [];
+    function resizeWx() {
+      wxCanvas.width = wxStage.clientWidth || 500; wxCanvas.height = wxStage.clientHeight || 320;
+      particles = Array.from({ length: 48 }, () => ({ x: Math.random() * wxCanvas.width, y: Math.random() * wxCanvas.height, r: 1.2 + Math.random() * 2.2, s: 0.6 + Math.random() * 2.2 }));
+    }
+    resizeWx(); window.addEventListener("resize", resizeWx);
+    const wxTags = document.querySelectorAll("#wxTags .wx-tag");
+    setInterval(() => {
+      wxIdx = (wxIdx + 1) % wxModes.length; wxMode = wxModes[wxIdx];
+      wxStage.className = "weather-stage " + (wxMode === "clear" ? "" : wxMode);
+      document.getElementById("wxTitle").textContent = wxMeta[wxMode][0];
+      document.getElementById("wxSun").textContent = wxMeta[wxMode][1];
+      document.getElementById("wxAqi").textContent = wxMeta[wxMode][2];
+      document.getElementById("wxAqi").style.background = wxMeta[wxMode][3];
+      wxTags.forEach((t, i) => t.classList.toggle("active", i === wxIdx));
+    }, 4500);
+    function drawWx() {
+      wxCtx.clearRect(0, 0, wxCanvas.width, wxCanvas.height);
+      for (const p of particles) {
+        if (wxMode === "rain") { wxCtx.strokeStyle = "rgba(186,230,253,0.55)"; wxCtx.lineWidth = 1.2; wxCtx.beginPath(); wxCtx.moveTo(p.x, p.y); wxCtx.lineTo(p.x - 4, p.y + 15); wxCtx.stroke(); p.y += p.s * 4.0; p.x -= 1.0; }
+        else if (wxMode === "snow") { wxCtx.fillStyle = "rgba(255,255,255,0.80)"; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2); wxCtx.fill(); p.y += p.s * 0.78; p.x += Math.sin(p.y * 0.03) * 0.5; }
+        else if (wxMode === "clear") { wxCtx.fillStyle = `rgba(255,255,255,${0.25 + 0.45 * Math.abs(Math.sin(Date.now() * 0.001 + p.x))})`; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r * 0.65, 0, Math.PI * 2); wxCtx.fill(); }
+        else { wxCtx.fillStyle = "rgba(254,240,138,0.30)"; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r * 0.95, 0, Math.PI * 2); wxCtx.fill(); p.y -= 0.25; }
+        if (p.y > wxCanvas.height + 16) { p.y = -12; p.x = Math.random() * wxCanvas.width; }
+        if (p.y < -16) { p.y = wxCanvas.height + 12; p.x = Math.random() * wxCanvas.width; }
+        if (p.x < -16) p.x = wxCanvas.width + 12;
+      }
+      requestAnimationFrame(drawWx);
+    }
+    drawWx();
+
+    // 8. 60fps 天文台番茄钟双表盘（日间 + 全屏黑夜）
+    const dayCvs = document.getElementById("zenDayCanvas"), nightCvs = document.getElementById("zenNightCanvas");
+    function drawDial(cvs, size, dark, progress, sweepDeg, p) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const px = Math.round(size * dpr);
+      if (cvs.width !== px || cvs.height !== px) { cvs.width = px; cvs.height = px; }
+      const c = cvs.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, size, size);
+      const cx = size / 2, cy = size / 2, scale = (size - 22) / 200;
+      const primary = "#0284c7", bright = "#38bdf8", rgb = dark ? "56,189,248" : "2,132,199";
+      const rO = size / 2 - 11, rB = rO - 4 * scale, rT = rO - 16 * scale, rI = rO - 28 * scale;
+
+      const glow = c.createRadialGradient(cx, cy, rO * 0.78, cx, cy, rO + 10);
+      glow.addColorStop(0, `rgba(${rgb},${((dark ? 0.26 : 0.16) + p * 0.18).toFixed(3)})`);
+      glow.addColorStop(1, `rgba(${rgb},0)`);
+      c.fillStyle = glow; c.beginPath(); c.arc(cx, cy, rO + 10, 0, Math.PI * 2); c.fill();
+
+      const bg = c.createRadialGradient(cx, cy, 0, cx, cy, rO);
+      if (dark) { bg.addColorStop(0, "#1e293b"); bg.addColorStop(1, "#0b1120"); } else { bg.addColorStop(0, "#fff"); bg.addColorStop(1, "#eaf3ff"); }
+      c.fillStyle = bg; c.beginPath(); c.arc(cx, cy, rO, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = dark ? "rgba(125,211,252,0.34)" : "rgba(56,189,248,0.46)"; c.lineWidth = 1.6;
+      c.beginPath(); c.arc(cx, cy, rO, 0, Math.PI * 2); c.stroke();
+
+      for (let i = 0; i < 60; i++) {
+        const q = i % 15 === 0, m = i % 5 === 0, a = (i * 6 - 90) * Math.PI / 180;
+        const co = Math.cos(a), si = Math.sin(a);
+        if (q) {
+          c.fillStyle = bright; c.beginPath();
+          c.moveTo(cx + co * (rB - 1), cy + si * (rB - 1));
+          c.lineTo(cx + co * (rB - 5) - si * 2.1, cy + si * (rB - 5) + co * 2.1);
+          c.lineTo(cx + co * (rB - 9.2), cy + si * (rB - 9.2));
+          c.lineTo(cx + co * (rB - 5) + si * 2.1, cy + si * (rB - 5) - co * 2.1);
+          c.closePath(); c.fill();
+        } else {
+          const len = (m ? 6.8 : 3.8) * scale;
+          c.strokeStyle = dark ? `rgba(255,255,255,${m ? 0.45 : 0.18})` : `rgba(15,23,42,${m ? 0.45 : 0.18})`;
+          c.lineWidth = m ? 1.2 : 0.75; c.lineCap = "round";
+          c.beginPath(); c.moveTo(cx + co * (rB - len), cy + si * (rB - len)); c.lineTo(cx + co * (rB - 1), cy + si * (rB - 1)); c.stroke();
+        }
+      }
+
+      c.strokeStyle = `rgba(${rgb},0.16)`; c.lineWidth = 4.6 * scale;
+      c.beginPath(); c.arc(cx, cy, rT, 0, Math.PI * 2); c.stroke();
+      const endA = -Math.PI / 2 + Math.PI * 2 * progress;
+      const ag = c.createLinearGradient(cx, cy - rT, cx, cy + rT); ag.addColorStop(0, bright); ag.addColorStop(1, primary);
+      c.strokeStyle = ag; c.lineWidth = 4.6 * scale; c.lineCap = "round";
+      c.beginPath(); c.arc(cx, cy, rT, -Math.PI / 2, endA); c.stroke();
+      c.fillStyle = "#fff"; c.beginPath(); c.arc(cx + Math.cos(endA) * rT, cy + Math.sin(endA) * rT, 2.8 * scale, 0, Math.PI * 2); c.fill();
+
+      c.strokeStyle = dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)"; c.lineWidth = 0.8;
+      c.beginPath(); c.arc(cx, cy, rI, 0, Math.PI * 2); c.stroke();
+
+      // 金色彗星秒针
+      const rad = (sweepDeg - 90) * Math.PI / 180, dx = Math.cos(rad), dy = Math.sin(rad), pxp = -dy, pyp = dx;
+      const ptrRgb = dark ? "251,191,36" : "245,158,11", tipRgb = dark ? "254,240,138" : "253,230,138";
+      const sweep = (60 + p * 12) * Math.PI / 180, tr = rI + 1.8 * scale;
+      for (let i = 0; i < 22; i++) {
+        const u0 = i / 22, u1 = (i + 1) / 22;
+        c.strokeStyle = `rgba(${ptrRgb},${(Math.pow(u1, 2) * (dark ? 0.72 : 0.62)).toFixed(3)})`;
+        c.lineWidth = Math.max(0.5, 3.2 * scale * Math.pow(u1, 1.75)); c.lineCap = "round";
+        c.beginPath(); c.arc(cx, cy, tr, rad - sweep * (1 - u0), rad - sweep * (1 - u1)); c.stroke();
+      }
+      const bR = rI - 1, mR = rI + 2, oR = rI + 8.5, hw = 2.6;
+      c.fillStyle = `rgba(${tipRgb},0.96)`; c.beginPath(); c.moveTo(cx + dx * bR, cy + dy * bR); c.lineTo(cx + dx * mR + pxp * hw, cy + dy * mR + pyp * hw); c.lineTo(cx + dx * oR, cy + dy * oR); c.closePath(); c.fill();
+      c.fillStyle = `rgba(${ptrRgb},0.94)`; c.beginPath(); c.moveTo(cx + dx * bR, cy + dy * bR); c.lineTo(cx + dx * mR - pxp * hw, cy + dy * mR - pyp * hw); c.lineTo(cx + dx * oR, cy + dy * oR); c.closePath(); c.fill();
+      c.fillStyle = "#fff"; c.beginPath(); c.arc(cx + dx * mR, cy + dy * mR, 1.3, 0, Math.PI * 2); c.fill();
+    }
+
+    const total = 25 * 60, t0 = Date.now();
+    function raf(now) {
+      const elapsed = ((Date.now() - t0) / 1000) % total;
+      const remain = total - elapsed, s = Math.max(0, Math.ceil(remain));
+      const mmss = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      document.getElementById("zenDayTime").textContent = mmss;
+      document.getElementById("zenNightTime").textContent = mmss;
+      const p = 0.5 - 0.5 * Math.cos((now / 2200) * Math.PI * 2);
+      drawDial(dayCvs, 204, false, remain / total, (elapsed % 60) * 6, p);
+      drawDial(nightCvs, 204, true, remain / total, (elapsed % 60) * 6, p);
+      requestAnimationFrame(raf);
+    }
+    requestAnimationFrame(raf);
+  </script>
+</body>
+</html>

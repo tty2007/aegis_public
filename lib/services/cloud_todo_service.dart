@@ -5,6 +5,7 @@ import '../core/app_settings.dart';
 import '../core/constants.dart';
 import '../core/session_keeper.dart';
 import 'auth_space_service.dart';
+import 'now_playing_service.dart';
 import 'weather_service.dart';
 
 typedef TodoMap = Map<String, dynamic>;
@@ -291,33 +292,101 @@ class CloudTodoService {
     }
   }
 
-  Future<void> sendNudge(String owner, {bool isLove = false}) async {
+  /// 静默同步本机正在播放的音乐曲目至双人空间（QQ音乐 / 网易云 / 汽水音乐）
+  Future<void> syncMyTrack(NowPlayingTrack? track) async {
     final spaceId = _auth.spaceId;
     final userId = _auth.userId;
     if (!_auth.isLoggedIn || spaceId == null || userId == null) return;
 
-    final signalTitle = isLove ? "__AEGIS_LOVE_NUDGE__" : "__AEGIS_NUDGE__";
+    final payload = track == null ? "" : jsonEncode(track.toJson());
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final dio = _buildDio(prefer: "return=representation");
 
     final patchResp = await dio.patch(
-      "?space_id=eq.$spaceId&owner_id=eq.$userId&source=eq.nudge",
+      "?space_id=eq.$spaceId&owner_id=eq.$userId&title=eq.__AEGIS_MUSIC_SYNC__",
       data: {
-        "title": signalTitle,
+        "note": payload,
         "updated_at": nowIso,
-        "is_done": false,
+        "is_done": true,
       },
     );
 
     final updatedList =
-    patchResp.data is List ? patchResp.data as List : const [];
+        patchResp.data is List ? patchResp.data as List : const [];
     if (updatedList.isEmpty) {
       await _buildDio(prefer: "return=minimal").post(
         "",
         data: {
           "space_id": spaceId,
           "owner_id": userId,
-          "title": signalTitle,
+          "source": "todo",
+          "title": "__AEGIS_MUSIC_SYNC__",
+          "note": payload,
+          "is_done": true,
+          "updated_at": nowIso,
+        },
+      );
+    }
+  }
+
+  Future<void> sendNudge(
+    String owner, {
+    bool isLove = false,
+  }) async {
+    final signalTitle = isLove ? "__AEGIS_LOVE_NUDGE__" : "__AEGIS_NUDGE__";
+    await _upsertNudgeSignal(title: signalTitle, note: "");
+  }
+
+  /// 发送实时天气提醒（复用 source=nudge 通道，毫秒级触达对方）
+  Future<void> sendWeatherCare({
+    required String careId,
+    required String message,
+  }) async {
+    await _upsertNudgeSignal(
+      title: "__AEGIS_WEATHER_CARE__",
+      note: jsonEncode({"id": careId, "body": message}),
+    );
+  }
+
+  /// 发送天气提醒「已收到」回执给发送方
+  Future<void> sendWeatherCareAck(String careId) async {
+    await _upsertNudgeSignal(
+      title: "__AEGIS_WEATHER_CARE_ACK__",
+      note: jsonEncode({"id": careId}),
+    );
+  }
+
+  Future<void> _upsertNudgeSignal({
+    required String title,
+    required String note,
+  }) async {
+    final spaceId = _auth.spaceId;
+    final userId = _auth.userId;
+    if (!_auth.isLoggedIn || spaceId == null || userId == null) return;
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final dio = _buildDio(prefer: "return=representation");
+
+    final patchResp = await dio.patch(
+      "?space_id=eq.$spaceId&owner_id=eq.$userId&source=eq.nudge",
+      data: {
+        "title": title,
+        "note": note,
+        "updated_at": nowIso,
+        "is_done": false,
+      },
+    );
+
+    final updatedList =
+        patchResp.data is List ? patchResp.data as List : const [];
+    if (updatedList.isEmpty) {
+      await _buildDio(prefer: "return=minimal").post(
+        "",
+        data: {
+          "space_id": spaceId,
+          "owner_id": userId,
+          "title": title,
+          "note": note,
           "is_done": false,
           "updated_at": nowIso,
           "source": "nudge",

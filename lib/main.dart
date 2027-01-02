@@ -32,6 +32,7 @@ import 'pages/setting_page.dart';
 import 'core/space_relation_theme.dart';
 import 'core/session_keeper.dart';
 import 'services/desktop_widget_service.dart';
+import 'services/now_playing_service.dart';
 import 'services/realtime_sync_service.dart';
 import 'services/weather_service.dart';
 import 'widgets/status_picker_sheet.dart';
@@ -43,6 +44,7 @@ void main() async {
   final settings = AppSettings();
   await settings.init();
   await WeatherService.instance.init();
+  await NowPlayingService.instance.init();
   await AuthSpaceService.instance.init();
   SessionKeeper.instance.init();
   await DesktopWidgetService.init();
@@ -97,6 +99,7 @@ class _AegisMobileAppState extends State<AegisMobileApp>
               _homeInitialIndex = 0;
               _isSigningOutTransition = false;
               WeatherService.instance.replacePartnerWeather(null, 0.0);
+              NowPlayingService.instance.replacePartnerTrack(null);
             }
           });
         }
@@ -1021,6 +1024,17 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       }
     };
 
+    NowPlayingService.instance.onSyncMyTrack = (track) async {
+      if (!_auth.hasPartner) return;
+      try {
+        final valid = await SessionKeeper.instance.ensureValidSession();
+        if (!valid) return;
+        await _cloud.syncMyTrack(track);
+      } catch (e) {
+        debugPrint("[MusicSync] upload failed: $e");
+      }
+    };
+
     _loadLocalCache();
     unawaited(_resumeAndSync());
     unawaited(_loadVoiceFabOffset());
@@ -1105,6 +1119,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
     widget.settings.onSyncCustomTips = null;
     widget.settings.onSyncMyStatus = null;
     WeatherService.instance.onSyncMyWeather = null;
+    NowPlayingService.instance.onSyncMyTrack = null;
     _syncTimer?.cancel();
     RealtimeSyncService.instance.stop();
     super.dispose();
@@ -1240,6 +1255,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
       // 1. 提取对方的轻敲 / 专属爱心雨 / 新自定义贴士 / 个人状态 / 心跳信号行
       double latestPartnerNudgeTs = 0.0;
       String latestPartnerNudgeTitle = "";
+      String latestPartnerNudgeNote = "";
       List<String>? latestPartnerTipList;
       double latestPartnerTipTs = 0.0;
       double latestHbTs = 0.0;
@@ -1313,6 +1329,25 @@ class _MainHomeScreenState extends State<MainHomeScreen>
             continue;
           }
 
+          // 持续状态：搭档正在播放的音乐（QQ音乐 / 网易云 / 汽水音乐）
+          if (title == "__AEGIS_MUSIC_SYNC__") {
+            final rawNote = (r["note"] ?? "").toString().trim();
+            NowPlayingTrack? remoteTrack;
+            if (rawNote.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(rawNote);
+                if (decoded is Map<String, dynamic>) {
+                  remoteTrack = NowPlayingTrack.fromMap(decoded);
+                }
+              } catch (e) {
+                debugPrint("[MusicSync] parse error: $e");
+              }
+            }
+            NowPlayingService.instance
+                .replacePartnerTrack(remoteTrack, remoteTs: ts);
+            continue;
+          }
+
           if (title == "__AEGIS_SNAP_REQ__" || title == "__AEGIS_SNAP_RES__") {
             continue;
           }
@@ -1325,6 +1360,7 @@ class _MainHomeScreenState extends State<MainHomeScreen>
           if (ts > latestPartnerNudgeTs) {
             latestPartnerNudgeTs = ts;
             latestPartnerNudgeTitle = title;
+            latestPartnerNudgeNote = (r["note"] ?? "").toString().trim();
           }
         }
       }
@@ -1371,42 +1407,106 @@ class _MainHomeScreenState extends State<MainHomeScreen>
         }
       } else if (latestPartnerNudgeTs > _lastPartnerNudgeTs + 0.1) {
         _lastPartnerNudgeTs = latestPartnerNudgeTs;
-        final relTheme = SpaceRelationTheme.fromType(_auth.relationType);
-        final isLoveSignal = _auth.isLoveEasterEggAllowed &&
-            latestPartnerNudgeTitle == "__AEGIS_LOVE_NUDGE__";
-        final toastTitle = isLoveSignal
-            ? "收到$partnerName的爱心雨"
-            : relTheme.formatReceiveTitle(partnerName);
-        final toastBody = isLoveSignal
-            ? "$partnerName对你说：$myDisplayName，我也超级爱你❤️"
-            : relTheme.formatReceiveBody(partnerName);
 
-        if (!isDndNow) {
-          if (widget.settings.nudgeHapticEnabled) {
-            unawaited(HapticEngine.instance.heartbeatNudge());
+        // 天气提醒「对方已收到」回执
+        if (latestPartnerNudgeTitle == "__AEGIS_WEATHER_CARE_ACK__") {
+          String ackCareId = "";
+          try {
+            final decoded = jsonDecode(latestPartnerNudgeNote);
+            if (decoded is Map) {
+              ackCareId = (decoded["id"] ?? "").toString().trim();
+            }
+          } catch (_) {}
+          if (ackCareId.isNotEmpty) {
+            final changed =
+                await InboxService.instance.acknowledgeCare(ackCareId);
+            if (changed && mounted) {
+              showGoldenToast(
+                context,
+                "$partnerName已收到你的天气提醒",
+                "心意已经送达啦",
+                direction: ToastDirection.received,
+              );
+            }
           }
-          unawaited(NotificationService.instance.notifyPartnerNudge(partnerName));
-        }
+        } else if (latestPartnerNudgeTitle == "__AEGIS_WEATHER_CARE__") {
+          // 实时收到搭档发来的天气提醒
+          String careId = "wc_${DateTime.now().millisecondsSinceEpoch}";
+          String careBody = "$partnerName提醒你留意当地天气变化";
+          try {
+            final decoded = jsonDecode(latestPartnerNudgeNote);
+            if (decoded is Map) {
+              final id = (decoded["id"] ?? "").toString().trim();
+              final body = (decoded["body"] ?? "").toString().trim();
+              if (id.isNotEmpty) careId = id;
+              if (body.isNotEmpty) careBody = body;
+            }
+          } catch (_) {}
 
-        unawaited(InboxService.instance.addMessage(
-          type: isLoveSignal ? InboxType.love : InboxType.nudge,
-          title: toastTitle,
-          body: toastBody,
-          isSent: false,
-        ));
-
-        if (mounted) {
-          showGoldenToast(
-            context,
-            toastTitle,
-            toastBody,
-            direction: ToastDirection.received,
-          );
-          if (isLoveSignal) {
-            RomanticHeartOverlay.show(
-              context,
-              customMessage: toastBody,
+          final toastTitle = "收到$partnerName的天气提醒";
+          if (!isDndNow) {
+            if (widget.settings.nudgeHapticEnabled) {
+              unawaited(HapticEngine.instance.heartbeatNudge());
+            }
+            unawaited(
+              NotificationService.instance.notifyPartnerNudge(partnerName),
             );
+          }
+          unawaited(InboxService.instance.addMessage(
+            type: InboxType.nudge,
+            title: toastTitle,
+            body: careBody,
+            isSent: false,
+            careId: careId,
+            isAcknowledged: false,
+          ));
+          if (mounted) {
+            showGoldenToast(
+              context,
+              toastTitle,
+              careBody,
+              direction: ToastDirection.received,
+            );
+          }
+        } else {
+          final relTheme = SpaceRelationTheme.fromType(_auth.relationType);
+          final isLoveSignal = _auth.isLoveEasterEggAllowed &&
+              latestPartnerNudgeTitle == "__AEGIS_LOVE_NUDGE__";
+          final toastTitle = isLoveSignal
+              ? "收到$partnerName的爱心雨"
+              : relTheme.formatReceiveTitle(partnerName);
+          final toastBody = isLoveSignal
+              ? "$partnerName对你说：$myDisplayName，我也超级爱你❤️"
+              : relTheme.formatReceiveBody(partnerName);
+
+          if (!isDndNow) {
+            if (widget.settings.nudgeHapticEnabled) {
+              unawaited(HapticEngine.instance.heartbeatNudge());
+            }
+            unawaited(
+                NotificationService.instance.notifyPartnerNudge(partnerName));
+          }
+
+          unawaited(InboxService.instance.addMessage(
+            type: isLoveSignal ? InboxType.love : InboxType.nudge,
+            title: toastTitle,
+            body: toastBody,
+            isSent: false,
+          ));
+
+          if (mounted) {
+            showGoldenToast(
+              context,
+              toastTitle,
+              toastBody,
+              direction: ToastDirection.received,
+            );
+            if (isLoveSignal) {
+              RomanticHeartOverlay.show(
+                context,
+                customMessage: toastBody,
+              );
+            }
           }
         }
       }

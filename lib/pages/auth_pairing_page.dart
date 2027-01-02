@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:fluwx/fluwx.dart';
 import '../services/auth_space_service.dart';
 import '../widgets/christmas_decor.dart';
 import '../widgets/glass_card.dart';
@@ -66,6 +69,14 @@ class _AuthPairingPageState extends State<AuthPairingPage>
   bool _loginSucceeded = false;
 
   Timer? _moodResetTimer;
+  static const String _weChatAppId = "wxe8656c308a30cf70";
+  final Fluwx _fluwx = Fluwx();
+  FluwxCancelable? _wxSub;
+  bool _wxReady = false;
+  bool _wxLoading = false;
+
+  bool get _isMobilePlatform =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   // 页面入场动画
   late final AnimationController _enterCtrl = AnimationController(
@@ -78,10 +89,96 @@ class _AuthPairingPageState extends State<AuthPairingPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkClipboardInvite());
+    _initWeChat();
+  }
+
+  Future<void> _initWeChat() async {
+    if (!_isMobilePlatform) return;
+    try {
+      await _fluwx.registerApi(
+        appId: _weChatAppId,
+        doOnAndroid: true,
+        doOnIOS: false,
+      );
+      _wxReady = true;
+      _wxSub = _fluwx.addSubscriber((resp) {
+        if (resp is WeChatAuthResponse) {
+          _onWeChatAuthResponse(resp);
+        }
+      });
+    } catch (_) {
+      _wxReady = false;
+    }
+  }
+
+  Future<void> _onWeChatAuthResponse(WeChatAuthResponse resp) async {
+    if (!mounted) return;
+    if (resp.errCode != 0 || resp.code == null || resp.code!.isEmpty) {
+      setState(() => _wxLoading = false);
+      if (resp.errCode != -2) {
+        _showBubbleError("微信授权失败(${resp.errCode})");
+      }
+      return;
+    }
+    try {
+      final isNew = await _auth.signInWithWeChatCode(resp.code!);
+      if (!mounted) return;
+      showGoldenToast(
+        context,
+        isNew ? "欢迎加入" : "欢迎回来",
+        isNew ? "已通过微信创建云端账号" : "已通过微信同步云端空间",
+      );
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _wxLoading = false;
+        _loginSucceeded = true;
+      });
+      _moodCtrl.animateTo(0.0, duration: const Duration(milliseconds: 220));
+      await _successCtrl.forward(from: 0.0);
+      await Future.delayed(const Duration(milliseconds: 180));
+      if (mounted) widget.onEnterApp();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _wxLoading = false);
+        _showBubbleError("微信登录失败：$e");
+        showGoldenToast(context, "微信登录失败", "$e");
+      }
+    }
+  }
+
+  Future<void> _handleWeChatLogin() async {
+    if (_loading || _wxLoading) return;
+    FocusScope.of(context).unfocus();
+    _recoverHappyMood();
+    if (!_wxReady) {
+      await _initWeChat();
+    }
+    try {
+      final installed = await _fluwx.isWeChatInstalled;
+      if (!installed) {
+        if (mounted) _showBubbleError("未检测到微信客户端");
+        return;
+      }
+      HapticFeedback.lightImpact();
+      setState(() => _wxLoading = true);
+      final sent = await _fluwx.authBy(
+        which: NormalAuth(scope: "snsapi_userinfo", state: "aegis_wx_login"),
+      );
+      if (!sent && mounted) {
+        setState(() => _wxLoading = false);
+        _showBubbleError("拉起微信失败");
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _wxLoading = false);
+        _showBubbleError("拉起微信失败");
+      }
+    }
   }
 
   @override
   void dispose() {
+    _wxSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _moodResetTimer?.cancel();
     _auroraCtrl.dispose();
@@ -983,6 +1080,85 @@ class _AuthPairingPageState extends State<AuthPairingPage>
                   ),
                 ),
               ),
+              if (_isMobilePlatform) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Divider(
+                        height: 1,
+                        color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                            .withValues(alpha: 0.12),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        "或",
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                              .withValues(alpha: 0.42),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Divider(
+                        height: 1,
+                        color: (isDark ? Colors.white : const Color(0xFF0F172A))
+                            .withValues(alpha: 0.12),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SpringPressWrapper(
+                  onTap: (_loading || _wxLoading) ? null : _handleWeChatLogin,
+                  child: Container(
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF07C160).withValues(
+                        alpha: isDark ? 0.18 : 0.10,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF07C160).withValues(
+                          alpha: isDark ? 0.42 : 0.30,
+                        ),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: _wxLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFF07C160),
+                            ),
+                          )
+                        : const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.wechat_rounded,
+                                size: 20,
+                                color: Color(0xFF07C160),
+                              ),
+                              SizedBox(width: 7),
+                              Text(
+                                "微信一键登录",
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF07C160),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

@@ -14,7 +14,7 @@ class LiquidNavItem {
   });
 }
 
-/// 悬浮液态玻璃底栏（高折射模糊 + 顶部高光边缘 + 流体滑动胶囊）
+/// 高级悬浮液态玻璃底栏（纤薄光学比例 + 镜面顶光 + 水滴微浮滑块 + 零负担 RepaintBoundary）
 class LiquidGlassNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -31,130 +31,183 @@ class LiquidGlassNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
-    final accentColor = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final accentColor =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+
+    const double barHeight = 62.0;
+    const double outerRadius = 31.0;
+    const double innerPadding = 5.0;
+    const double pillRadius = outerRadius - innerPadding;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(18, 0, 18, bottomPadding > 0 ? bottomPadding + 6 : 14),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        bottomPadding > 0 ? bottomPadding + 8 : 16,
+      ),
       child: Center(
         heightFactor: 1.0,
         child: RepaintBoundary(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Container(
-              height: 66,
+              height: barHeight,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(33),
+                borderRadius: BorderRadius.circular(outerRadius),
                 boxShadow: [
                   BoxShadow(
                     color: (isDark ? Colors.black : const Color(0xFF0F172A))
-                        .withValues(alpha: isDark ? 0.36 : 0.10),
-                    blurRadius: 18,
-                    spreadRadius: -3,
-                    offset: const Offset(0, 8),
+                        .withValues(alpha: isDark ? 0.44 : 0.09),
+                    blurRadius: 20,
+                    spreadRadius: -4,
+                    offset: const Offset(0, 10),
                   ),
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(33),
+                borderRadius: BorderRadius.circular(outerRadius),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                   child: CustomPaint(
-                  foregroundPainter: _LiquidRimPainter(isDark: isDark),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(33),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: isDark
-                            ? [
-                          const Color(0xFF1E293B).withValues(alpha: 0.72),
-                          const Color(0xFF0F172A).withValues(alpha: 0.56),
-                        ]
-                            : [
-                          Colors.white.withValues(alpha: 0.78),
-                          const Color(0xFFF0F9FF).withValues(alpha: 0.58),
-                        ],
-                      ),
+                    foregroundPainter: _LiquidRimPainter(
+                      isDark: isDark,
+                      radius: outerRadius,
                     ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final count = items.length;
-                        final itemWidth = constraints.maxWidth / count;
-
-                        return Stack(
-                          children: [
-                            // 流体滑动高光胶囊指示器
-                            AnimatedPositioned(
-                              duration: const Duration(milliseconds: 340),
-                              curve: Curves.easeOutBack,
-                              left: currentIndex * itemWidth,
-                              top: 0,
-                              bottom: 0,
-                              width: itemWidth,
+                    child: Container(
+                      padding: const EdgeInsets.all(innerPadding),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(outerRadius),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: isDark
+                              ? [
+                                  const Color(0xFF1E293B)
+                                      .withValues(alpha: 0.78),
+                                  const Color(0xFF0F172A)
+                                      .withValues(alpha: 0.70),
+                                ]
+                              : [
+                                  Colors.white.withValues(alpha: 0.86),
+                                  const Color(0xFFF8FAFC)
+                                      .withValues(alpha: 0.76),
+                                ],
+                        ),
+                      ),
+                      child: Stack(
+                        children: [
+                          // 顶部极细光学镜面高光带
+                          Positioned(
+                            top: -innerPadding,
+                            left: 28,
+                            right: 28,
+                            child: IgnorePointer(
                               child: Container(
+                                height: 1.0,
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(27),
                                   gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: isDark
-                                        ? [
-                                      const Color(0xFF38BDF8).withValues(alpha: 0.28),
-                                      const Color(0xFF0284C7).withValues(alpha: 0.14),
-                                    ]
-                                        : [
-                                      Colors.white.withValues(alpha: 0.92),
-                                      const Color(0xFFE0F2FE).withValues(alpha: 0.75),
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.white
+                                          .withValues(alpha: isDark ? 0.34 : 0.95),
+                                      Colors.transparent,
                                     ],
                                   ),
-                                  border: Border.all(
-                                    color: isDark
-                                        ? const Color(0xFF7DD3FC).withValues(alpha: 0.35)
-                                        : Colors.white.withValues(alpha: 0.95),
-                                    width: 1.1,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: accentColor.withValues(alpha: isDark ? 0.22 : 0.14),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 3),
-                                    ),
-                                  ],
                                 ),
                               ),
                             ),
-                            // 导航按钮行
-                            Row(
-                              children: [
-                                for (int i = 0; i < count; i++)
-                                  Expanded(
-                                    child: _LiquidNavButton(
-                                      item: items[i],
-                                      selected: i == currentIndex,
-                                      accentColor: accentColor,
-                                      isDark: isDark,
-                                      onTap: () {
-                                        if (i != currentIndex) {
-                                          HapticFeedback.selectionClick();
-                                          onTap(i);
-                                        }
-                                      },
+                          ),
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final count = items.length;
+                              final itemWidth = constraints.maxWidth / count;
+
+                              return Stack(
+                                children: [
+                                  // 悬浮水滴选中胶囊滑块
+                                  AnimatedPositioned(
+                                    duration: const Duration(milliseconds: 240),
+                                    curve: Curves.easeOutCubic,
+                                    left: currentIndex * itemWidth,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: itemWidth,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius:
+                                            BorderRadius.circular(pillRadius),
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: isDark
+                                              ? [
+                                                  const Color(0xFF38BDF8)
+                                                      .withValues(alpha: 0.20),
+                                                  const Color(0xFF0284C7)
+                                                      .withValues(alpha: 0.12),
+                                                ]
+                                              : [
+                                                  Colors.white
+                                                      .withValues(alpha: 0.98),
+                                                  const Color(0xFFF0F9FF)
+                                                      .withValues(alpha: 0.88),
+                                                ],
+                                        ),
+                                        border: Border.all(
+                                          color: isDark
+                                              ? const Color(0xFF7DD3FC)
+                                                  .withValues(alpha: 0.24)
+                                              : const Color(0xFF0284C7)
+                                                  .withValues(alpha: 0.08),
+                                          width: 0.8,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: (isDark
+                                                    ? accentColor
+                                                    : const Color(0xFF0F172A))
+                                                .withValues(
+                                                    alpha: isDark ? 0.18 : 0.06),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 3),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
+                                  // 导航按钮行
+                                  Row(
+                                    children: [
+                                      for (int i = 0; i < count; i++)
+                                        Expanded(
+                                          child: _LiquidNavButton(
+                                            item: items[i],
+                                            selected: i == currentIndex,
+                                            accentColor: accentColor,
+                                            isDark: isDark,
+                                            onTap: () {
+                                              if (i != currentIndex) {
+                                                HapticFeedback.selectionClick();
+                                                onTap(i);
+                                              }
+                                            },
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       ),
     );
@@ -179,70 +232,77 @@ class _LiquidNavButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inactiveColor = isDark
-        ? Colors.white.withValues(alpha: 0.62)
-        : const Color(0xFF475569);
+        ? Colors.white.withValues(alpha: 0.48)
+        : const Color(0xFF64748B);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Center(
         child: AnimatedScale(
-          scale: selected ? 1.04 : 0.96,
-          duration: const Duration(milliseconds: 240),
+          scale: selected ? 1.03 : 0.96,
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 selected ? item.activeIcon : item.icon,
-                size: 21,
+                size: 20,
                 color: selected ? accentColor : inactiveColor,
               ),
-              const SizedBox(height: 2),
-              Text(
-                item.label,
-                maxLines: 1,
+              const SizedBox(height: 2.5),
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
+                  letterSpacing: 0.2,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected ? accentColor : inactiveColor,
                 ),
+                child: Text(item.label, maxLines: 1),
               ),
-              ],
-            ),
+            ],
           ),
         ),
-      );
+      ),
+    );
   }
 }
 
-/// 液态玻璃边缘高光折射描边绘制器（上边缘亮泽、下边缘柔和反光）
+/// 液态玻璃极细折射边缘描边绘制器（顶边亮泽、底边微冷反光）
 class _LiquidRimPainter extends CustomPainter {
   final bool isDark;
-  _LiquidRimPainter({required this.isDark});
+  final double radius;
+
+  _LiquidRimPainter({required this.isDark, required this.radius});
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(rect.deflate(0.6), const Radius.circular(32.4));
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(0.5),
+      Radius.circular(radius - 0.5),
+    );
 
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25
+      ..strokeWidth = 0.95
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: isDark
             ? [
-          Colors.white.withValues(alpha: 0.36),
-          Colors.white.withValues(alpha: 0.06),
-          const Color(0xFF38BDF8).withValues(alpha: 0.22),
-        ]
+                Colors.white.withValues(alpha: 0.28),
+                Colors.white.withValues(alpha: 0.05),
+                const Color(0xFF38BDF8).withValues(alpha: 0.16),
+              ]
             : [
-          Colors.white.withValues(alpha: 0.96),
-          Colors.white.withValues(alpha: 0.32),
-          const Color(0xFF0284C7).withValues(alpha: 0.18),
-        ],
+                Colors.white.withValues(alpha: 0.95),
+                const Color(0xFFCBD5E1).withValues(alpha: 0.28),
+                const Color(0xFF0284C7).withValues(alpha: 0.12),
+              ],
         stops: const [0.0, 0.55, 1.0],
       ).createShader(rect);
 
@@ -250,5 +310,6 @@ class _LiquidRimPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _LiquidRimPainter oldDelegate) => oldDelegate.isDark != isDark;
+  bool shouldRepaint(covariant _LiquidRimPainter oldDelegate) =>
+      oldDelegate.isDark != isDark || oldDelegate.radius != radius;
 }

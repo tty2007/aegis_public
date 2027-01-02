@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
-/// 1. 底部导航 / 侧边栏切换页面时的淡入 + 轻微上浮缩放过渡
-class FluentPageSwitcher extends StatelessWidget {
+/// 1. 底部导航 / 侧边栏切换页面：懒加载保活（IndexedStack）+ RepaintBoundary GPU 纹理级轻盈过渡
+class FluentPageSwitcher extends StatefulWidget {
   final int currentIndex;
-  final List< Widget > pages;
+  final List<Widget> pages;
 
   const FluentPageSwitcher({
     super.key,
@@ -13,35 +13,90 @@ class FluentPageSwitcher extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 320),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) {
-        final slide = Tween< Offset >(
-          begin: const Offset(0.0, 0.025),
-          end: Offset.zero,
-        ).animate(animation);
-        final scale = Tween< double >(
-          begin: 0.985,
-          end: 1.0,
-        ).animate(animation);
+  State<FluentPageSwitcher> createState() => _FluentPageSwitcherState();
+}
 
-        return FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: slide,
-            child: ScaleTransition(
-              scale: scale,
-              child: child,
-            ),
+class _FluentPageSwitcherState extends State<FluentPageSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+  late final Animation<double> _scale;
+  final Set<int> _mountedIndices = {};
+  final List<Timer> _prewarmTimers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _mountedIndices.add(widget.currentIndex);
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      value: 1.0,
+    );
+    final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _fade = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
+    _slide = Tween<Offset>(
+      begin: const Offset(0.0, 0.025),
+      end: Offset.zero,
+    ).animate(curved);
+    _scale = Tween<double>(begin: 0.985, end: 1.0).animate(curved);
+
+    // 首屏渲染完成后分帧静默预热其余页面，不拖慢启动，且第一次切页也能零卡顿秒开
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      int step = 0;
+      for (int i = 0; i < widget.pages.length; i++) {
+        if (i == widget.currentIndex) continue;
+        step++;
+        final target = i;
+        final timer = Timer(Duration(milliseconds: 140 * step), () {
+          if (!mounted || _mountedIndices.contains(target)) return;
+          setState(() => _mountedIndices.add(target));
+        });
+        _prewarmTimers.add(timer);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant FluentPageSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex) {
+      _mountedIndices.add(widget.currentIndex);
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final t in _prewarmTimers) {
+      t.cancel();
+    }
+    _prewarmTimers.clear();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SlideTransition(
+      position: _slide,
+      child: ScaleTransition(
+        scale: _scale,
+        child: FadeTransition(
+          opacity: _fade,
+          child: IndexedStack(
+            index: widget.currentIndex,
+            children: List.generate(widget.pages.length, (i) {
+              if (!_mountedIndices.contains(i)) {
+                return const SizedBox.shrink();
+              }
+              return RepaintBoundary(
+                child: widget.pages[i],
+              );
+            }),
           ),
-        );
-      },
-      child: KeyedSubtree(
-        key: ValueKey< int >(currentIndex),
-        child: pages[currentIndex],
+        ),
       ),
     );
   }
@@ -77,11 +132,11 @@ class _StaggeredEntranceState extends State< StaggeredEntrance >
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 380),
+      duration: const Duration(milliseconds: 340),
     );
     final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
     _opacity = Tween< double >(begin: 0.0, end: 1.0).animate(curved);
-    _slide = Tween< Offset >(begin: const Offset(0.0, 0.06), end: Offset.zero).animate(curved);
+    _slide = Tween< Offset >(begin: const Offset(0.0, 0.05), end: Offset.zero).animate(curved);
     _scale = Tween< double >(begin: 0.96, end: 1.0).animate(curved);
 
     final delayMs = (widget.index.clamp(0, 10)) * widget.baseDelay.inMilliseconds;
@@ -99,12 +154,12 @@ class _StaggeredEntranceState extends State< StaggeredEntrance >
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacity,
-      child: SlideTransition(
-        position: _slide,
-        child: ScaleTransition(
-          scale: _scale,
+    return SlideTransition(
+      position: _slide,
+      child: ScaleTransition(
+        scale: _scale,
+        child: FadeTransition(
+          opacity: _opacity,
           child: widget.child,
         ),
       ),

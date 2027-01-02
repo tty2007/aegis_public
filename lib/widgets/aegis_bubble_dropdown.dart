@@ -78,7 +78,7 @@ class AegisBubbleDropdown<T> extends StatelessWidget {
               barrierDismissible: true,
               barrierLabel: "关闭菜单",
               barrierColor: Colors.transparent,
-              transitionDuration: const Duration(milliseconds: 360),
+              transitionDuration: const Duration(milliseconds: 420),
               pageBuilder: (dialogCtx, anim, __) {
                 final scaleCurve = CurvedAnimation(
                   parent: anim,
@@ -87,9 +87,13 @@ class AegisBubbleDropdown<T> extends StatelessWidget {
                 );
                 final fadeCurve = CurvedAnimation(
                   parent: anim,
-                  curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
-                  reverseCurve: const Interval(0.30, 1.0, curve: Curves.easeIn),
+                  curve: const Interval(0.0, 0.48, curve: Curves.easeOut),
+                  reverseCurve: const Interval(0.35, 1.0, curve: Curves.easeIn),
                 );
+                final count = items.length;
+                final double step =
+                    count <= 1 ? 0.0 : (0.42 / (count - 1)).clamp(0.04, 0.11);
+
                 return Stack(
                   children: [
                     Positioned(
@@ -99,7 +103,7 @@ class AegisBubbleDropdown<T> extends StatelessWidget {
                       child: FadeTransition(
                         opacity: fadeCurve,
                         child: ScaleTransition(
-                          scale: Tween<double>(begin: 0.16, end: 1.0)
+                          scale: Tween<double>(begin: 0.18, end: 1.0)
                               .animate(scaleCurve),
                           alignment: openUp
                               ? const Alignment(0.68, 1.0)
@@ -132,56 +136,100 @@ class AegisBubbleDropdown<T> extends StatelessWidget {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: items.map((item) {
+                                children: List.generate(count, (idx) {
+                                  final item = items[idx];
                                   final isSelected = item.value == value;
-                                  return InkWell(
-                                    borderRadius: BorderRadius.circular(11),
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      Navigator.pop(dialogCtx, item.value);
-                                    },
-                                    child: Container(
-                                      height: itemHeight,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 11,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? accent.withValues(
-                                                alpha: isDark ? 0.18 : 0.11,
-                                              )
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(11),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: DefaultTextStyle(
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: isSelected
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w400,
-                                                color: isSelected
-                                                    ? accent
-                                                    : (isDark
-                                                        ? Colors.white
-                                                        : const Color(0xFF0F172A)),
-                                              ),
-                                              child: item.child,
+                                  // 从最靠近触发按钮的那一项开始依次交错浮现
+                                  final order =
+                                      openUp ? (count - 1 - idx) : idx;
+                                  final start =
+                                      (0.08 + order * step).clamp(0.0, 0.62);
+                                  final end = (start + 0.36).clamp(0.0, 1.0);
+                                  final itemCurve = CurvedAnimation(
+                                    parent: anim,
+                                    curve: Interval(
+                                      start,
+                                      end,
+                                      curve: Curves.easeOutCubic,
+                                    ),
+                                    reverseCurve: const Interval(
+                                      0.0,
+                                      0.55,
+                                      curve: Curves.easeInCubic,
+                                    ),
+                                  );
+
+                                  return FadeTransition(
+                                    opacity: itemCurve,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: Offset(
+                                          0,
+                                          openUp ? 0.34 : -0.34,
+                                        ),
+                                        end: Offset.zero,
+                                      ).animate(itemCurve),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 0.90,
+                                          end: 1.0,
+                                        ).animate(itemCurve),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(11),
+                                          onTap: () {
+                                            HapticFeedback.selectionClick();
+                                            Navigator.pop(
+                                                dialogCtx, item.value);
+                                          },
+                                          child: Container(
+                                            height: itemHeight,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 11,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isSelected
+                                                  ? accent.withValues(
+                                                      alpha:
+                                                          isDark ? 0.18 : 0.11,
+                                                    )
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(11),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: DefaultTextStyle(
+                                                    style: TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight: isSelected
+                                                          ? FontWeight.w600
+                                                          : FontWeight.w400,
+                                                      color: isSelected
+                                                          ? accent
+                                                          : (isDark
+                                                              ? Colors.white
+                                                              : const Color(
+                                                                  0xFF0F172A)),
+                                                    ),
+                                                    child: item.child,
+                                                  ),
+                                                ),
+                                                if (isSelected)
+                                                  Icon(
+                                                    Icons.check_rounded,
+                                                    size: 16,
+                                                    color: accent,
+                                                  ),
+                                              ],
                                             ),
                                           ),
-                                          if (isSelected)
-                                            Icon(
-                                              Icons.check_rounded,
-                                              size: 16,
-                                              color: accent,
-                                            ),
-                                        ],
+                                        ),
                                       ),
                                     ),
                                   );
-                                }).toList(),
+                                }),
                               ),
                             ),
                           ),

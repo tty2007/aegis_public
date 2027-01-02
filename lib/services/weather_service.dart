@@ -177,6 +177,79 @@ class WeatherSnapshot {
     return near(sunrise) || near(sunset);
   }
 
+  static String _formatHm(DateTime dt) {
+    final local = dt.toLocal();
+    return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+  }
+
+  static String _formatCountdown(int minutes) {
+    if (minutes < 60) return '$minutes 分钟';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return m == 0 ? '$h 小时' : '$h 小时 $m 分钟';
+  }
+
+  /// 本地的日出/日落氛围短句（零额外 API 成本，直接基于已有 sunrise/sunset）
+  String? get sunPhaseTip {
+    final rise = sunrise != null ? DateTime.tryParse(sunrise!) : null;
+    final set = sunset != null ? DateTime.tryParse(sunset!) : null;
+    if (rise == null && set == null) return null;
+
+    final now = DateTime.now();
+    if (rise != null) {
+      final toRise = rise.difference(now).inMinutes;
+      if (toRise > 0 && toRise <= 120) {
+        return '距日出还有 ${_formatCountdown(toRise)}';
+      }
+      if (toRise <= 0 && toRise >= -30) {
+        return '刚刚日出 · ${_formatHm(rise)}';
+      }
+    }
+    if (set != null) {
+      final toSet = set.difference(now).inMinutes;
+      if (toSet > 0 && toSet <= 120) {
+        return '距日落还有 ${_formatCountdown(toSet)}';
+      }
+      if (toSet <= 0 && toSet >= -30) {
+        return '刚刚日落 · ${_formatHm(set)}';
+      }
+      if (toSet > 120) {
+        return '今日 ${_formatHm(set)} 日落';
+      }
+      return '今日已入夜';
+    }
+    return null;
+  }
+
+  /// 搭档城市的日出/日落氛围短句（例如「ta 那边已入夜」「ta 那边距日落 42 分钟」）
+  String? get partnerSunTip {
+    final rise = sunrise != null ? DateTime.tryParse(sunrise!) : null;
+    final set = sunset != null ? DateTime.tryParse(sunset!) : null;
+    if (rise == null && set == null) return null;
+
+    final now = DateTime.now();
+    if (rise != null) {
+      final toRise = rise.difference(now).inMinutes;
+      if (toRise > 0 && toRise <= 90) {
+        return 'ta 那边距日出 ${_formatCountdown(toRise)}';
+      }
+      if (toRise <= 0 && toRise >= -30) {
+        return 'ta 那边刚刚日出';
+      }
+    }
+    if (set != null) {
+      final toSet = set.difference(now).inMinutes;
+      if (toSet > 0 && toSet <= 90) {
+        return 'ta 那边距日落 ${_formatCountdown(toSet)}';
+      }
+      if (toSet <= 0) {
+        return 'ta 那边已入夜';
+      }
+      return 'ta 那边 ${_formatHm(set)} 日落';
+    }
+    return null;
+  }
+
   /// 是否属于需要关心提醒的天气（雷暴/雨/雪/大风/雾霾/严寒/酷热）
   bool get isSevere {
     if (kind == WeatherKind.lightRain ||
@@ -296,6 +369,49 @@ class WeatherSnapshot {
   }
 }
 
+/// 免费空气质量快照（Open-Meteo Air Quality API，免 Key、0 和风额度）
+class AirQualityInfo {
+  final int aqi;
+  final double pm25;
+  final String gridKey;
+  final DateTime fetchedAt;
+
+  const AirQualityInfo({
+    required this.aqi,
+    required this.pm25,
+    required this.gridKey,
+    required this.fetchedAt,
+  });
+
+  String get label {
+    if (aqi <= 50) return "优";
+    if (aqi <= 100) return "良";
+    if (aqi <= 150) return "轻度";
+    if (aqi <= 200) return "中度";
+    return "重度";
+  }
+
+  String get compactLabel => "空气$label · AQI $aqi";
+
+  bool isFresh({DateTime? now}) =>
+      (now ?? DateTime.now()).difference(fetchedAt).inMinutes < 45;
+
+  Map<String, dynamic> toJson() => {
+        "aqi": aqi,
+        "pm25": pm25,
+        "grid_key": gridKey,
+        "fetched_at": fetchedAt.toIso8601String(),
+      };
+
+  factory AirQualityInfo.fromJson(Map<String, dynamic> json) => AirQualityInfo(
+        aqi: (json["aqi"] as num?)?.toInt() ?? 0,
+        pm25: (json["pm25"] as num?)?.toDouble() ?? 0.0,
+        gridKey: (json["grid_key"] ?? "").toString(),
+        fetchedAt: DateTime.tryParse((json["fetched_at"] ?? "").toString()) ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+      );
+}
+
 /// 轻量天气服务：
 /// 1. 粗略网格（0.05° ≈ 5km）保护隐私并提升缓存命中率
 /// 2. 动态 TTL 本地缓存（稳定天气 60m / 阴雾 30m / 雨雪雷 15m）
@@ -310,6 +426,8 @@ class WeatherService extends ChangeNotifier {
   static const String _kPartnerWeatherSyncTsKey =
       "aegis_partner_weather_sync_ts_v1";
   static const String _kManualCityKey = "aegis_weather_manual_city_v1";
+  static const String _kAqiCacheKey = "aegis_weather_aqi_v1";
+  static const String _kRainCacheKey = "aegis_weather_rain_v1";
   static const int _geoCacheTtlHours = 6;
 
   final Dio _dio = Dio(
@@ -321,6 +439,11 @@ class WeatherService extends ChangeNotifier {
 
   WeatherSnapshot? _current;
   WeatherSnapshot? _partnerWeather;
+  AirQualityInfo? _airQuality;
+  String? _rainTip;
+  String? _rainTipGridKey;
+  DateTime? _rainTipFetchedAt;
+  bool _airRainInFlight = false;
   double _lastPartnerWeatherSyncTs = 0.0;
   String? _manualCityName;
   double? _manualLat;
@@ -332,6 +455,29 @@ class WeatherService extends ChangeNotifier {
   Future<void> Function(WeatherSnapshot? snap)? onSyncMyWeather;
 
   WeatherSnapshot? get current => _current;
+  AirQualityInfo? get airQuality {
+    final a = _airQuality;
+    if (a == null) return null;
+    if (DateTime.now().difference(a.fetchedAt).inHours >= 6) return null;
+    return a;
+  }
+
+  /// 未来 1~6 小时降雨概率 ≥ 40% 时的温和带伞提醒（当前已下雨时不重复提示）
+  String? get upcomingRainTip {
+    final tip = _rainTip;
+    final fetched = _rainTipFetchedAt;
+    if (tip == null || tip.isEmpty || fetched == null) return null;
+    if (DateTime.now().difference(fetched).inHours >= 3) return null;
+    final k = _current?.kind;
+    if (k == WeatherKind.lightRain ||
+        k == WeatherKind.moderateRain ||
+        k == WeatherKind.heavyRain ||
+        k == WeatherKind.thunder) {
+      return null;
+    }
+    return tip;
+  }
+
   String? get manualCityName => _manualCityName;
   bool get hasManualCity =>
       _manualCityName != null &&
@@ -379,6 +525,24 @@ class WeatherService extends ChangeNotifier {
           _manualLon = (map["lon"] as num?)?.toDouble();
         }
       }
+      final rawAqi = prefs.getString(_kAqiCacheKey);
+      if (rawAqi != null && rawAqi.isNotEmpty) {
+        final decodedAqi = jsonDecode(rawAqi);
+        if (decodedAqi is Map<String, dynamic>) {
+          _airQuality = AirQualityInfo.fromJson(decodedAqi);
+        }
+      }
+      final rawRain = prefs.getString(_kRainCacheKey);
+      if (rawRain != null && rawRain.isNotEmpty) {
+        final decodedRain = jsonDecode(rawRain);
+        if (decodedRain is Map<String, dynamic>) {
+          _rainTip = decodedRain["tip"]?.toString();
+          _rainTipGridKey = decodedRain["grid_key"]?.toString();
+          _rainTipFetchedAt = DateTime.tryParse(
+            (decodedRain["fetched_at"] ?? "").toString(),
+          );
+        }
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -413,43 +577,242 @@ class WeatherService extends ChangeNotifier {
     return refreshIfNeeded(force: true);
   }
 
-  /// 使用 Open-Meteo 免费 Geocoding 接口搜索城市（无 Key）
+  /// 使用 Open-Meteo 免费 Geocoding 接口搜索城市（无 Key），并在客户端做相关性过滤、去重与人口排序
   Future<List<WeatherCityOption>> searchCities(String query) async {
     final clean = query.trim();
     if (clean.isEmpty) return [];
+    final lowerClean = clean.toLowerCase();
+    // 去掉常见的行政区后缀以便更精准匹配（如「北京市」->「北京」）
+    final stripped = clean.replaceFirst(RegExp(r'(市|县|区|省|盟|州)$'), '').trim();
+    final core = stripped.isNotEmpty ? stripped : clean;
+    final lowerCore = core.toLowerCase();
+    final hasCjk = RegExp(r'[\u4e00-\u9fff]').hasMatch(clean);
+
     try {
-      final resp = await _dio.get<Map<String, dynamic>>(
-        "https://geocoding-api.open-meteo.com/v1/search",
-        queryParameters: {
-          "name": clean,
-          "count": 8,
-          "language": "zh",
-          "format": "json",
+      Future<List<dynamic>> fetchRaw(String term) async {
+        final resp = await _dio.get<Map<String, dynamic>>(
+          "https://geocoding-api.open-meteo.com/v1/search",
+          queryParameters: {
+            "name": term,
+            "count": 20,
+            "language": "zh",
+            "format": "json",
+          },
+        );
+        final r = resp.data?["results"];
+        return r is List ? r : const [];
+      }
+
+      List<dynamic> results = await fetchRaw(clean);
+      // Open-Meteo 中文库很多区/县不带「区/县/市」后缀，原词无结果时自动用核心词回退查询
+      if (results.isEmpty && core != clean) {
+        results = await fetchRaw(core);
+      }
+      if (results.isEmpty) {
+        return await _searchCitiesViaQWeatherEdge(clean);
+      }
+
+      final scored = <({
+        WeatherCityOption option,
+        int score,
+        int pop,
+      })>[];
+      final seen = <String>{};
+
+      for (final raw in results) {
+        if (raw is! Map) continue;
+        final name = (raw["name"] ?? "").toString().trim();
+        final admin1 = (raw["admin1"] ?? "").toString().trim();
+        final admin2 = (raw["admin2"] ?? "").toString().trim();
+        final admin3 = (raw["admin3"] ?? "").toString().trim();
+        final country = (raw["country"] ?? "").toString().trim();
+        final countryCode = (raw["country_code"] ?? "").toString().toUpperCase();
+        final featureCode = (raw["feature_code"] ?? "").toString().toUpperCase();
+        final pop = (raw["population"] as num?)?.toInt() ?? 0;
+        final lat = (raw["latitude"] as num?)?.toDouble();
+        final lon = (raw["longitude"] as num?)?.toDouble();
+        if (name.isEmpty || lat == null || lon == null) continue;
+
+        // 仅保留城市/城镇/村镇/行政区（GeoNames: PPL* 居住地、ADM* 行政区），过滤机场/车站/景点等 POI
+        if (featureCode.isNotEmpty &&
+            !featureCode.startsWith("PPL") &&
+            !featureCode.startsWith("ADM")) {
+          continue;
+        }
+        if (RegExp(r'(国际机场|机场|火车站|高铁站|地铁站|客运站|汽车站|航站楼|码头)$')
+            .hasMatch(name)) {
+          continue;
+        }
+
+        final lowerName = name.toLowerCase();
+        final lowerAdmin1 = admin1.toLowerCase();
+
+        // 相关性打分：过滤掉名称与上级行政区均不包含搜索词的无关条目
+        int matchScore = 0;
+        if (hasCjk) {
+          if (name == clean || name == core) {
+            matchScore = 100;
+          } else if (name.startsWith(core)) {
+            matchScore = 80;
+          } else if (name.contains(core)) {
+            matchScore = 60;
+          } else if (admin1.contains(core) && !admin1.contains(name)) {
+            matchScore = 20;
+          } else {
+            // 中文搜索时，直接丢弃与关键字无关的条目
+            continue;
+          }
+        } else {
+          if (lowerName == lowerClean || lowerName == lowerCore) {
+            matchScore = 100;
+          } else if (lowerName.startsWith(lowerCore)) {
+            matchScore = 80;
+          } else if (lowerName.contains(lowerCore)) {
+            matchScore = 60;
+          } else if (lowerAdmin1.contains(lowerCore)) {
+            matchScore = 25;
+          } else {
+            continue;
+          }
+        }
+
+        // 去重（保留不同上下级归属的同名地区）
+        final dedupKey = "$name|$admin3|$admin2|$admin1|$country";
+        if (!seen.add(dedupKey)) continue;
+
+        // 城市等级加权（确保主城市始终置顶）
+        if (featureCode == "PPLC") {
+          matchScore += 50;
+        } else if (featureCode == "PPLA") {
+          matchScore += 40;
+        } else if (featureCode == "PPLA2") {
+          matchScore += 30;
+        } else if (featureCode == "ADM1" || featureCode == "ADM2") {
+          matchScore += 25;
+        } else if (featureCode == "PPLA3") {
+          matchScore += 15;
+        }
+
+        // 国内城市在同等匹配度下略优先
+        final isCn = countryCode == "CN" || country == "中国";
+        if (isCn) matchScore += 10;
+
+        // 等级/类型标签，避免同名村镇造成混淆
+        final levelLabel = switch (featureCode) {
+          "PPLC" => "首都",
+          "PPLA" => "省会/首府",
+          "PPLA2" => "地级市",
+          "PPLA3" => "区/县级市",
+          "PPLA4" => "乡镇",
+          "ADM1" => "省级行政区",
+          "ADM2" => "地级行政区",
+          "ADM3" => "区/县",
+          "PPLX" => "城区",
+          _ when pop >= 500000 => "大城市",
+          _ when pop >= 50000 => "城市",
+          _ when pop >= 5000 => "城镇",
+          _ => "村镇",
+        };
+
+        // 明确拼接完整上下级关系（去重，避免如「北京 · 北京市」多余重复）
+        final regionParts = <String>[];
+        for (final part in [admin3, admin2, admin1, country]) {
+          if (part.isEmpty || part == name) continue;
+          if (!regionParts.contains(part)) {
+            regionParts.add(part);
+          }
+        }
+        final subtitle = [levelLabel, ...regionParts].join(" · ");
+
+        scored.add((
+          option: WeatherCityOption(
+            name: name,
+            subtitle: subtitle,
+            lat: lat,
+            lon: lon,
+          ),
+          score: matchScore,
+          pop: pop,
+        ));
+      }
+
+      scored.sort((a, b) {
+        final byScore = b.score.compareTo(a.score);
+        if (byScore != 0) return byScore;
+        return b.pop.compareTo(a.pop);
+      });
+
+      final finalResults = scored.take(8).map((e) => e.option).toList();
+      if (finalResults.isEmpty) {
+        return await _searchCitiesViaQWeatherEdge(clean);
+      }
+      return finalResults;
+    } catch (_) {
+      return await _searchCitiesViaQWeatherEdge(clean);
+    }
+  }
+
+  /// 和风 GeoAPI 城市搜索兜底（仅当 Open-Meteo 无结果或失败时调用，节省额度）
+  Future<List<WeatherCityOption>> _searchCitiesViaQWeatherEdge(
+    String query,
+  ) async {
+    final url = AppConstants.supabaseUrl;
+    final key = AppConstants.supabaseAnonKey;
+    if (url.isEmpty || key.isEmpty) return [];
+
+    try {
+      final resp = await _dio.post<Map<String, dynamic>>(
+        "$url/functions/v1/qweather-proxy",
+        data: {
+          "action": "city_lookup",
+          "q": query,
         },
+        options: Options(
+          headers: {
+            "apikey": key,
+            "Authorization": "Bearer $key",
+          },
+          receiveTimeout: const Duration(milliseconds: 3500),
+          sendTimeout: const Duration(seconds: 3),
+        ),
       );
-      final results = resp.data?["results"];
-      if (results is! List) return [];
-      return results
-          .whereType<Map>()
-          .map((item) {
-            final name = (item["name"] ?? "").toString().trim();
-            final admin1 = (item["admin1"] ?? "").toString().trim();
-            final country = (item["country"] ?? "").toString().trim();
-            final lat = (item["latitude"] as num?)?.toDouble();
-            final lon = (item["longitude"] as num?)?.toDouble();
-            if (name.isEmpty || lat == null || lon == null) return null;
-            final subtitle = [admin1, country]
-                .where((e) => e.isNotEmpty && e != name)
-                .join(" · ");
-            return WeatherCityOption(
-              name: name,
-              subtitle: subtitle,
-              lat: lat,
-              lon: lon,
-            );
-          })
-          .whereType<WeatherCityOption>()
-          .toList();
+      final data = resp.data;
+      if (data == null || data["ok"] != true) return [];
+      final rawList = data["locations"];
+      if (rawList is! List) return [];
+
+      final seen = <String>{};
+      final out = <WeatherCityOption>[];
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final name = (item["name"] ?? "").toString().trim();
+        final adm2 = (item["adm2"] ?? "").toString().trim();
+        final adm1 = (item["adm1"] ?? "").toString().trim();
+        final country = (item["country"] ?? "").toString().trim();
+        final lat = (item["lat"] as num?)?.toDouble();
+        final lon = (item["lon"] as num?)?.toDouble();
+        if (name.isEmpty || lat == null || lon == null) continue;
+
+        final dedupKey = "$name|$adm2|$adm1|$country";
+        if (!seen.add(dedupKey)) continue;
+
+        final regionParts = <String>[];
+        for (final part in [adm2, adm1, country]) {
+          if (part.isEmpty || part == name) continue;
+          if (!regionParts.contains(part)) {
+            regionParts.add(part);
+          }
+        }
+        final subtitle = regionParts.join(" · ");
+
+        out.add(WeatherCityOption(
+          name: name,
+          subtitle: subtitle,
+          lat: lat,
+          lon: lon,
+        ));
+      }
+      return out.take(8).toList();
     } catch (_) {
       return [];
     }
@@ -511,6 +874,138 @@ class WeatherService extends ChangeNotifier {
     }
   }
 
+  /// 并发拉取 Open-Meteo 免费空气质量 AQI 与未来 6 小时降水概率提醒（0 和风额度消耗）
+  Future<void> _refreshAirAndRainIfNeeded({
+    required double lat,
+    required double lon,
+    required String gridKey,
+    required bool force,
+  }) async {
+    if (_airRainInFlight) return;
+    final aqiFresh = !force &&
+        _airQuality != null &&
+        _airQuality!.gridKey == gridKey &&
+        _airQuality!.isFresh();
+    final rainFresh = !force &&
+        _rainTipGridKey == gridKey &&
+        _rainTipFetchedAt != null &&
+        DateTime.now().difference(_rainTipFetchedAt!).inMinutes < 45;
+    if (aqiFresh && rainFresh) return;
+
+    _airRainInFlight = true;
+    bool changed = false;
+    try {
+      final results = await Future.wait<dynamic>([
+        aqiFresh ? Future.value(null) : _fetchOpenMeteoAqi(lat, lon, gridKey),
+        rainFresh ? Future.value(null) : _fetchOpenMeteoRainTip(lat, lon),
+      ]);
+
+      final nextAqi = results[0] as AirQualityInfo?;
+      if (nextAqi != null) {
+        _airQuality = nextAqi;
+        changed = true;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_kAqiCacheKey, jsonEncode(nextAqi.toJson()));
+      }
+
+      if (!rainFresh) {
+        final rainResult = results[1] as ({bool ok, String? tip})?;
+        if (rainResult != null && rainResult.ok) {
+          _rainTip = rainResult.tip;
+          _rainTipGridKey = gridKey;
+          _rainTipFetchedAt = DateTime.now();
+          changed = true;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _kRainCacheKey,
+            jsonEncode({
+              "tip": _rainTip,
+              "grid_key": gridKey,
+              "fetched_at": _rainTipFetchedAt!.toIso8601String(),
+            }),
+          );
+        }
+      }
+      if (changed) notifyListeners();
+    } catch (_) {
+    } finally {
+      _airRainInFlight = false;
+    }
+  }
+
+  Future<AirQualityInfo?> _fetchOpenMeteoAqi(
+    double lat,
+    double lon,
+    String gridKey,
+  ) async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://air-quality-api.open-meteo.com/v1/air-quality",
+        queryParameters: {
+          "latitude": lat,
+          "longitude": lon,
+          "current": "us_aqi,pm2_5",
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 4)),
+      );
+      final cur = resp.data?["current"];
+      if (cur is! Map) return null;
+      final aqi = (cur["us_aqi"] as num?)?.round();
+      final pm25 = (cur["pm2_5"] as num?)?.toDouble();
+      if (aqi == null || pm25 == null) return null;
+      return AirQualityInfo(
+        aqi: aqi,
+        pm25: pm25,
+        gridKey: gridKey,
+        fetchedAt: DateTime.now(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({bool ok, String? tip})> _fetchOpenMeteoRainTip(
+    double lat,
+    double lon,
+  ) async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://api.open-meteo.com/v1/forecast",
+        queryParameters: {
+          "latitude": lat,
+          "longitude": lon,
+          "hourly": "precipitation_probability",
+          "forecast_hours": 8,
+          "timezone": "auto",
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 4)),
+      );
+      final hourly = resp.data?["hourly"];
+      final probs = hourly is Map ? hourly["precipitation_probability"] : null;
+      if (probs is! List || probs.isEmpty) return (ok: true, tip: null);
+
+      int maxProb = 0;
+      int maxHour = 1;
+      final upper = probs.length < 7 ? probs.length : 7;
+      for (int i = 1; i < upper; i++) {
+        final p = (probs[i] as num?)?.round() ?? 0;
+        if (p > maxProb) {
+          maxProb = p;
+          maxHour = i;
+        }
+      }
+      if (maxProb >= 40) {
+        return (
+          ok: true,
+          tip: "$maxHour 小时后降雨概率 $maxProb%，出门记得带伞",
+        );
+      }
+      return (ok: true, tip: null);
+    } catch (_) {
+      return (ok: false, tip: null);
+    }
+  }
+
   Future<WeatherSnapshot?> _doRefresh({required bool force}) async {
     _loading = true;
     notifyListeners();
@@ -529,6 +1024,16 @@ class WeatherService extends ChangeNotifier {
       final lon = geo.lon;
       final gridKey = toGridKey(lat, lon);
 
+      // 异步并发补拉 Open-Meteo 免费 AQI 与未来几小时降雨提醒（0 和风额度、不阻塞主天气刷新）
+      unawaited(
+        _refreshAirAndRainIfNeeded(
+          lat: lat,
+          lon: lon,
+          gridKey: gridKey,
+          force: force,
+        ),
+      );
+
       // 1. 读取 Supabase 共享缓存：
       //    - 自动刷新：在动态 TTL 内直接复用（0 消耗）
       //    - 手动刷新：3 分钟内同网格刚更新过则防连点直接复用，避免手快连点烧额度
@@ -536,9 +1041,14 @@ class WeatherService extends ChangeNotifier {
       if (shared != null) {
         final ageMins = DateTime.now().difference(shared.fetchedAt).inMinutes;
         if ((!force && shared.isFresh()) || (force && ageMins < 3)) {
-          // 若命中缓存但城市名仍是英文，顺手并发补查一次中文名（不消耗天气接口额度）
-          final isZh = RegExp(r'[\u4e00-\u9fff]').hasMatch(shared.cityName);
-          if (!isZh) {
+          // 若命中缓存但城市名仍是英文，优先复用本地同网格中文名，否则补查一次中文名
+          if (!_hasCjk(shared.cityName)) {
+            final localPreserved = _preserveZhCity(shared);
+            if (_hasCjk(localPreserved.cityName)) {
+              await _saveSnapshot(localPreserved);
+              unawaited(_tryUpsertSupabaseCache(localPreserved));
+              return localPreserved;
+            }
             final zhCity = await _reverseCityLabel(lat, lon);
             if (zhCity.isNotEmpty) {
               final upgraded = shared.copyWithCity(zhCity);
@@ -547,8 +1057,9 @@ class WeatherService extends ChangeNotifier {
               return upgraded;
             }
           }
-          await _saveSnapshot(shared);
-          return shared;
+          final safeShared = _preserveZhCity(shared);
+          await _saveSnapshot(safeShared);
+          return safeShared;
         }
       }
 
@@ -581,9 +1092,9 @@ class WeatherService extends ChangeNotifier {
       if (rawLive != null) {
         final useResolvedCity =
             resolvedCity.isNotEmpty && resolvedCity != rawLive.cityName;
-        final live = useResolvedCity
-            ? rawLive.copyWithCity(resolvedCity)
-            : rawLive;
+        final live = _preserveZhCity(
+          useResolvedCity ? rawLive.copyWithCity(resolvedCity) : rawLive,
+        );
         await _saveSnapshot(live);
         unawaited(_tryUpsertSupabaseCache(live));
         return live;
@@ -697,7 +1208,31 @@ class WeatherService extends ChangeNotifier {
     return null;
   }
 
-  /// 轻量逆地理编码（失败时返回空字符串，不影响天气准确性）
+  static bool _hasCjk(String s) => RegExp(r'[\u4e00-\u9fff]').hasMatch(s);
+
+  /// 若新快照城市名为英文，而本地同网格旧缓存已有中文名，则保留中文名避免被覆盖
+  WeatherSnapshot _preserveZhCity(WeatherSnapshot next) {
+    final prev = _current;
+    if (!_hasCjk(next.cityName) &&
+        prev != null &&
+        prev.gridKey == next.gridKey &&
+        _hasCjk(prev.cityName)) {
+      return next.copyWithCity(prev.cityName);
+    }
+    return next;
+  }
+
+  /// 拼接「市 + 区」（自动去重，如「哈尔滨市 南岗区」「北京市 海淀区」）
+  static String _joinCityAndDistrict(String city, String district) {
+    final c = city.trim();
+    final d = district.trim();
+    if (c.isEmpty) return d;
+    if (d.isEmpty || d == c || c.contains(d)) return c;
+    if (d.contains(c)) return d;
+    return "$c $d";
+  }
+
+  /// 轻量逆地理编码（BigDataCloud 优先，失败/非中文时自动兜底 Nominatim，同时返回中文「市 区」）
   Future<String> _reverseCityLabel(double lat, double lon) async {
     try {
       final resp = await _dio.get<Map<String, dynamic>>(
@@ -707,17 +1242,59 @@ class WeatherService extends ChangeNotifier {
           "longitude": lon.toStringAsFixed(3),
           "localityLanguage": "zh",
         },
-        options: Options(receiveTimeout: const Duration(seconds: 3)),
+        options: Options(receiveTimeout: const Duration(seconds: 5)),
       );
       final data = resp.data;
-      if (data == null) return "";
-      final city = (data["city"] ?? data["locality"] ?? data["principalSubdivision"] ?? "")
-          .toString()
-          .trim();
-      return city;
-    } catch (_) {
-      return "";
-    }
+      if (data != null) {
+        final city = (data["city"] ?? data["principalSubdivision"] ?? "")
+            .toString()
+            .trim();
+        final district = (data["locality"] ?? "").toString().trim();
+        final joined = _joinCityAndDistrict(
+          _hasCjk(city) ? city : "",
+          _hasCjk(district) ? district : "",
+        );
+        if (_hasCjk(joined)) return joined;
+      }
+    } catch (_) {}
+
+    // 兜底：Nominatim 免费中文逆地理（0 和风额度）
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        "https://nominatim.openstreetmap.org/reverse",
+        queryParameters: {
+          "format": "json",
+          "lat": lat.toStringAsFixed(3),
+          "lon": lon.toStringAsFixed(3),
+          "accept-language": "zh-CN",
+          "zoom": 10,
+        },
+        options: Options(
+          headers: {"User-Agent": "AegisApp/1.0"},
+          receiveTimeout: const Duration(seconds: 5),
+        ),
+      );
+      final addr = resp.data?["address"];
+      if (addr is Map) {
+        final city =
+            (addr["city"] ?? addr["municipality"] ?? addr["state"] ?? "")
+                .toString()
+                .trim();
+        final district = (addr["city_district"] ??
+                addr["district"] ??
+                addr["county"] ??
+                addr["town"] ??
+                "")
+            .toString()
+            .trim();
+        final joined = _joinCityAndDistrict(
+          _hasCjk(city) ? city : "",
+          _hasCjk(district) ? district : "",
+        );
+        if (_hasCjk(joined)) return joined;
+      }
+    } catch (_) {}
+    return "";
   }
 
   Future<WeatherSnapshot?> _tryFetchSupabaseCache(String gridKey) async {

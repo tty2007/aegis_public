@@ -17,6 +17,21 @@ class AuthSpaceService extends ChangeNotifier {
   String? userId;
   String? userEmail;
   String? nickname;
+
+  /// 是否为微信快捷登录账号（隐藏内部合成邮箱 wx_...@wechat.aegis.local）
+  bool get isWeChatUser =>
+      (userEmail ?? "").trim().toLowerCase().endsWith("@wechat.aegis.local");
+
+  /// 当前邮箱账号是否已绑定微信
+  bool get isWeChatBound => _prefs.getBool("auth_wechat_bound") ?? false;
+
+  /// 已绑定的微信昵称（若有）
+  String get weChatNickname =>
+      (_prefs.getString("auth_wechat_nickname") ?? "").trim();
+
+  /// 对外展示的账号标识
+  String get accountDisplayLabel =>
+      isWeChatUser ? "微信账号" : (userEmail ?? "未绑定");
   String? spaceId;
   String? inviteCode;
   String relationType = "study";
@@ -230,6 +245,188 @@ class AuthSpaceService extends ChangeNotifier {
     } on DioException catch (e) {
       throw _parseAuthError(e);
     }
+  }
+
+  /// 微信一键登录（将临时 code 交由 Supabase Edge Function `wechat-auth` 服务端验签并签发 Session）
+  Future<bool> signInWithWeChatCode(String code) async {
+    final cleanCode = code.trim();
+    if (cleanCode.isEmpty) {
+      throw "未获取到微信授权码";
+    }
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 15),
+          headers: {
+            "Content-Type": "application/json",
+          },
+        ),
+      );
+      final sw = Stopwatch()..start();
+      // 优先走腾讯云北京节点（直连微信仅 30~80ms），失败时自动回退 Supabase Edge Function
+      Response<Map<String, dynamic>> resp;
+      try {
+        resp = await dio.post<Map<String, dynamic>>(
+          "https://1315474414-bjoh3yc8ri.ap-beijing.tencentscf.com",
+          data: {"code": cleanCode},
+        );
+        debugPrint("[WeChatLogin] SCF ok in ${sw.elapsedMilliseconds}ms");
+      } catch (e) {
+        debugPrint(
+          "[WeChatLogin] SCF failed in ${sw.elapsedMilliseconds}ms: $e -> fallback Supabase",
+        );
+        final fbSw = Stopwatch()..start();
+        resp = await dio.post<Map<String, dynamic>>(
+          "${AppConstants.supabaseUrl}/functions/v1/wechat-auth",
+          data: {"code": cleanCode},
+          options: Options(
+            headers: {
+              "apikey": AppConstants.supabaseAnonKey,
+              "Authorization": "Bearer ${AppConstants.supabaseAnonKey}",
+            },
+          ),
+        );
+        debugPrint(
+          "[WeChatLogin] Supabase fallback ok in ${fbSw.elapsedMilliseconds}ms",
+        );
+      }
+      final data = resp.data;
+      if (data == null || data["ok"] != true || data["session"] is! Map) {
+        final err = data?["errmsg"] ?? data?["error"] ?? "微信登录失败";
+        throw err.toString();
+      }
+      final session = Map<String, dynamic>.from(data["session"] as Map);
+      final isNewUser = data["is_new_user"] == true;
+      final wxNick = (data["nickname"] ?? "微信用户").toString().trim();
+
+      final userMap = session["user"];
+      if (userMap is Map && userMap["user_metadata"] is Map) {
+        final meta = userMap["user_metadata"] as Map;
+        await _prefs.setBool("auth_wechat_bound", meta["wechat_bound"] == true);
+        final boundNick = (meta["wechat_nickname"] ?? "").toString().trim();
+        if (boundNick.isNotEmpty) {
+          await _prefs.setString("auth_wechat_nickname", boundNick);
+        }
+      }
+
+      final syncSw = Stopwatch()..start();
+      await _saveSessionFromJson(session);
+      if (isNewUser) {
+        await _ensureProfileAndPersonalSpace(
+          wxNick.isNotEmpty ? wxNick : "微信用户",
+        );
+      } else {
+        // 先用已知昵称立刻进入主页，个人档案与空间信息改为后台静默同步（直接省掉 ~2.1s 阻塞等待）
+        if ((nickname ?? "").trim().isEmpty && wxNick.isNotEmpty) {
+          nickname = wxNick;
+        }
+        unawaited(
+          syncProfileAndSpace().then((_) async {
+            final curNick = (nickname ?? "").trim();
+            if ((curNick.isEmpty || curNick == "微信用户") &&
+                wxNick.isNotEmpty &&
+                wxNick != "微信用户") {
+              await updateNickname(wxNick);
+            }
+          }).catchError((_) {}),
+        );
+      }
+      debugPrint(
+        "[WeChatLogin] profileSync=${syncSw.elapsedMilliseconds}ms total=${sw.elapsedMilliseconds}ms",
+      );
+      notifyListeners();
+      return isNewUser;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      final body = e.response?.data;
+      if (body is Map) {
+        final err = (body["errmsg"] ??
+                body["error"] ??
+                body["message"] ??
+                body["msg"])
+            ?.toString();
+        final detail = body["detail"]?.toString();
+        if (err != null && err.isNotEmpty) {
+          throw "[$status] $err${detail != null && detail.isNotEmpty ? ' ($detail)' : ''}";
+        }
+      }
+      if (status != null) {
+        throw "[$status] ${body?.toString() ?? e.message ?? '微信登录失败'}";
+      }
+      throw "网络异常(${e.type.name}): ${e.message ?? '无法连接服务器'}";
+    }
+  }
+
+  /// 将微信 openid 绑定到当前已登录的邮箱账号（后续微信登录将直接进入此账号）
+  Future<void> bindWeChatCode(String code) async {
+    final cleanCode = code.trim();
+    if (cleanCode.isEmpty) throw "未获取到微信授权码";
+    if (accessToken == null || accessToken!.isEmpty) throw "请先登录邮箱账号";
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 8),
+        receiveTimeout: const Duration(seconds: 15),
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer $accessToken",
+        },
+      ),
+    );
+    Response<Map<String, dynamic>> resp;
+    try {
+      resp = await dio.post<Map<String, dynamic>>(
+        "https://1315474414-bjoh3yc8ri.ap-beijing.tencentscf.com",
+        data: {"action": "bind", "code": cleanCode},
+      );
+    } catch (_) {
+      resp = await dio.post<Map<String, dynamic>>(
+        "${AppConstants.supabaseUrl}/functions/v1/wechat-auth",
+        data: {"action": "bind", "code": cleanCode},
+        options: Options(headers: {"apikey": AppConstants.supabaseAnonKey}),
+      );
+    }
+    final data = resp.data;
+    if (data == null || data["ok"] != true) {
+      throw (data?["errmsg"] ?? data?["error"] ?? "绑定微信失败").toString();
+    }
+    await _prefs.setBool("auth_wechat_bound", true);
+    final boundNick = (data["nickname"] ?? "").toString().trim();
+    if (boundNick.isNotEmpty) {
+      await _prefs.setString("auth_wechat_nickname", boundNick);
+    }
+    notifyListeners();
+  }
+
+  /// 解除当前邮箱账号的微信绑定
+  Future<void> unbindWeChat() async {
+    if (accessToken == null || accessToken!.isEmpty) return;
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 8),
+        receiveTimeout: const Duration(seconds: 15),
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer $accessToken",
+        },
+      ),
+    );
+    try {
+      await dio.post<Map<String, dynamic>>(
+        "https://1315474414-bjoh3yc8ri.ap-beijing.tencentscf.com",
+        data: {"action": "unbind"},
+      );
+    } catch (_) {
+      await dio.post<Map<String, dynamic>>(
+        "${AppConstants.supabaseUrl}/functions/v1/wechat-auth",
+        data: {"action": "unbind"},
+        options: Options(headers: {"apikey": AppConstants.supabaseAnonKey}),
+      );
+    }
+    await _prefs.setBool("auth_wechat_bound", false);
+    await _prefs.remove("auth_wechat_nickname");
+    notifyListeners();
   }
 
   /// 发送忘记密码找回邮件

@@ -50,6 +50,11 @@ class _TipsBannerState extends State<TipsBanner>
     if (careTip != null) {
       addUnique(careTip);
     }
+    // 未来几小时降雨概率较高时提醒带伞（Open-Meteo 免费数据，0 和风额度）
+    final rainTip = WeatherService.instance.upcomingRainTip;
+    if (rainTip != null) {
+      addUnique(rainTip);
+    }
     for (final tip in s.partnerTips) {
       addUnique(tip);
     }

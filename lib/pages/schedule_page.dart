@@ -7,6 +7,7 @@ import '../core/app_settings.dart';
 import '../services/auth_space_service.dart';
 import '../services/cloud_todo_service.dart';
 import '../services/haptic_engine.dart';
+import '../services/holiday_service.dart';
 import '../widgets/fluent_motion.dart';
 import '../widgets/aegis_bubble_dropdown.dart';
 import '../widgets/glass_card.dart';
@@ -64,6 +65,7 @@ class _SchedulePageState extends State<SchedulePage>
   late final PageController _monthPageCtrl = PageController(
     initialPage: _monthToPage(_focusedMonth),
   );
+  final ScrollController _scrollCtrl = ScrollController();
   late final PageController _yearPageCtrl = PageController(
     initialPage: _yearToPage(_focusedMonth.year),
   );
@@ -92,6 +94,7 @@ class _SchedulePageState extends State<SchedulePage>
   @override
   void dispose() {
     _monthPageCtrl.dispose();
+    _scrollCtrl.dispose();
     _yearPageCtrl.dispose();
     _yearMorphCtrl.dispose();
     _isPinching.dispose();
@@ -439,6 +442,13 @@ class _SchedulePageState extends State<SchedulePage>
   }) {
     final target = DateTime(year.clamp(_minYear, _maxYear), month);
     final targetPage = _monthToPage(target);
+    if (_scrollCtrl.hasClients && _scrollCtrl.offset != 0.0) {
+      _scrollCtrl.jumpTo(0.0);
+    }
+    if (_isHeaderCollapsed) {
+      _isHeaderCollapsed = false;
+      widget.onScrollCollapseChanged?.call(false);
+    }
     if (_monthPageCtrl.hasClients) {
       _monthPageCtrl.jumpToPage(targetPage);
     }
@@ -449,6 +459,9 @@ class _SchedulePageState extends State<SchedulePage>
     if (!_monthPageCtrl.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_monthPageCtrl.hasClients) return;
+        if (_scrollCtrl.hasClients && _scrollCtrl.offset != 0.0) {
+          _scrollCtrl.jumpTo(0.0);
+        }
         _monthPageCtrl.jumpToPage(targetPage);
       });
     }
@@ -483,7 +496,10 @@ class _SchedulePageState extends State<SchedulePage>
     final curDist = (pts[0] - pts[1]).distance;
     final ratio = 1.0 - (curDist / initDist);
     if (ratio > 0.01) {
-      _yearMorphCtrl.value = (ratio / 0.56).clamp(0.0, 0.48);
+      final next = (ratio / 0.56).clamp(0.0, 0.48);
+      if ((next - _yearMorphCtrl.value).abs() >= 0.002) {
+        _yearMorphCtrl.value = next;
+      }
     }
     if (curDist <= initDist * 0.72 || (initDist - curDist) >= 58.0) {
       _pinchTriggered = true;
@@ -1719,6 +1735,8 @@ class _SchedulePageState extends State<SchedulePage>
                           final hasPartnerEv = (flag & 2) != 0;
                           final hasAny = flag != 0;
                           final isBoth = hasMine && hasPartnerEv;
+                          final lunar = LunarCalendar.of(d);
+                          final holiday = HolidayService.instance.getHoliday(d);
 
                           return SizedBox(
                             width: cellWidth,
@@ -1741,57 +1759,112 @@ class _SchedulePageState extends State<SchedulePage>
                                         )
                                       : null,
                                 ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                child: Stack(
                                   children: [
-                                    Text(
-                                      "${d.day}",
-                                      style: TextStyle(
-                                        fontWeight: (isSel || isToday)
-                                            ? FontWeight.bold
-                                            : FontWeight.normal,
-                                        color: isSel
-                                            ? _themeBlue
-                                            : (inMonth
-                                                ? (isToday ? _themeBlue : null)
-                                                : Colors.grey),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
+                                    if (holiday != null)
+                                      Positioned(
+                                        top: 5,
+                                        right: 6,
+                                        child: Text(
+                                          holiday.isOffDay ? "休" : "班",
+                                          style: TextStyle(
+                                            fontSize: 8.0,
+                                            height: 1.0,
+                                            fontWeight: FontWeight.w700,
+                                            color: (holiday.isOffDay
+                                                    ? const Color(0xFF10B981)
+                                                    : const Color(0xFFEF4444))
+                                                .withValues(
+                                              alpha: inMonth ? 0.95 : 0.45,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            "${d.day}",
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              height: 1.15,
+                                              fontWeight: (isSel || isToday)
+                                                  ? FontWeight.bold
+                                                  : FontWeight.normal,
+                                              color: isSel
+                                                  ? _themeBlue
+                                                  : (inMonth
+                                                      ? (isToday
+                                                          ? _themeBlue
+                                                          : null)
+                                                      : Colors.grey),
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            lunar.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.clip,
+                                            style: TextStyle(
+                                              fontSize: 8.5,
+                                              height: 1.05,
+                                              fontWeight: lunar.isHighlight
+                                                  ? FontWeight.w600
+                                                  : FontWeight.normal,
+                                              color: lunar.isHighlight
+                                                  ? _themeBlue.withValues(
+                                                      alpha:
+                                                          inMonth ? 0.92 : 0.42,
+                                                    )
+                                                  : Colors.grey.withValues(
+                                                      alpha:
+                                                          inMonth ? 0.85 : 0.42,
+                                                    ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          SizedBox(
+                                            height: 5.5,
+                                            child: hasAny
+                                                ? Center(
+                                                    child: Container(
+                                                      width: isBoth ? 6.0 : 5.0,
+                                                      height:
+                                                          isBoth ? 6.0 : 5.0,
+                                                      decoration: BoxDecoration(
+                                                        shape: BoxShape.circle,
+                                                        color: isBoth
+                                                            ? null
+                                                            : (hasMine
+                                                                ? _myScheduleColor
+                                                                : _partnerScheduleColor),
+                                                        gradient: isBoth
+                                                            ? const LinearGradient(
+                                                                begin: Alignment
+                                                                    .centerLeft,
+                                                                end: Alignment
+                                                                    .centerRight,
+                                                                stops: [
+                                                                  0.5,
+                                                                  0.5,
+                                                                ],
+                                                                colors: [
+                                                                  _myScheduleColor,
+                                                                  _partnerScheduleColor,
+                                                                ],
+                                                              )
+                                                            : null,
+                                                      ),
+                                                    ),
+                                                  )
+                                                : null,
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    SizedBox(
-                                      height: 6.5,
-                                      child: hasAny
-                                          ? Center(
-                                              child: Container(
-                                                width: isBoth ? 6.5 : 5.5,
-                                                height: isBoth ? 6.5 : 5.5,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: isBoth
-                                                      ? null
-                                                      : (hasMine
-                                                          ? _myScheduleColor
-                                                          : _partnerScheduleColor),
-                                                  gradient: isBoth
-                                                      ? const LinearGradient(
-                                                          begin: Alignment
-                                                              .centerLeft,
-                                                          end: Alignment
-                                                              .centerRight,
-                                                          stops: [0.5, 0.5],
-                                                          colors: [
-                                                            _myScheduleColor,
-                                                            _partnerScheduleColor,
-                                                          ],
-                                                        )
-                                                      : null,
-                                                ),
-                                              ),
-                                            )
-                                          : null,
                                     ),
                                   ],
                                 ),
@@ -2157,8 +2230,9 @@ class _SchedulePageState extends State<SchedulePage>
           ),
           LayoutBuilder(
             builder: (context, constraints) {
+              HolidayService.instance.ensureYearLoaded(_focusedMonth.year);
               final cellWidth = constraints.maxWidth / 7.0;
-              final cellHeight = cellWidth / 1.05;
+              final cellHeight = cellWidth / 0.88;
               return SizedBox(
                 height: cellHeight * 6.0,
                 child: ValueListenableBuilder<bool>(
@@ -2218,6 +2292,14 @@ class _SchedulePageState extends State<SchedulePage>
     final datePart = _selectedDay.year == nowYear
         ? "${_selectedDay.month}月${_selectedDay.day}日"
         : "${_selectedDay.year}年${_selectedDay.month}月${_selectedDay.day}日";
+    final holiday = HolidayService.instance.getHoliday(_selectedDay);
+    final lunar = LunarCalendar.of(_selectedDay);
+    final extra = (holiday != null && holiday.name.isNotEmpty)
+        ? holiday.name
+        : (lunar.isHighlight ? lunar.label : "");
+    if (extra.isNotEmpty) {
+      return "$datePart · $extra · 共 $count 项安排";
+    }
     return "$datePart · 共 $count 项安排";
   }
 
@@ -2445,8 +2527,11 @@ class _SchedulePageState extends State<SchedulePage>
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable:
-      Listenable.merge([widget.settings, AuthSpaceService.instance]),
+      listenable: Listenable.merge([
+        widget.settings,
+        AuthSpaceService.instance,
+        HolidayService.instance,
+      ]),
       builder: (context, _) {
         final hasPartner = AuthSpaceService.instance.hasPartner;
         final screenSize = MediaQuery.sizeOf(context);
@@ -2464,10 +2549,10 @@ class _SchedulePageState extends State<SchedulePage>
                 Curves.easeInOutCubic.transform((t / 0.62).clamp(0.0, 1.0));
             final fade = 1.0 -
                 Curves.easeOutQuad.transform((t / 0.56).clamp(0.0, 1.0));
-            return Opacity(
-              opacity: fade.clamp(0.0, 1.0),
-              child: Transform.translate(
-                offset: Offset(0, -40.0 * slideT),
+            return Transform.translate(
+              offset: Offset(0, -40.0 * slideT),
+              child: FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(fade.clamp(0.0, 1.0)),
                 child: child,
               ),
             );
@@ -2489,13 +2574,13 @@ class _SchedulePageState extends State<SchedulePage>
             final dx = (col - 1) * (screenWidth * 0.30);
             final dy = (-0.12 + row * 0.19) * screenHeight;
             final scale = 1.0 - 0.56 * moveT;
-            return Opacity(
-              opacity: fade.clamp(0.0, 1.0),
-              child: Transform.translate(
-                offset: Offset(dx * moveT, dy * moveT),
-                child: Transform.scale(
-                  scale: scale,
-                  alignment: Alignment.center,
+            return Transform.translate(
+              offset: Offset(dx * moveT, dy * moveT),
+              child: Transform.scale(
+                scale: scale,
+                alignment: Alignment.center,
+                child: FadeTransition(
+                  opacity: AlwaysStoppedAnimation<double>(fade.clamp(0.0, 1.0)),
                   child: child,
                 ),
               ),
@@ -2513,10 +2598,11 @@ class _SchedulePageState extends State<SchedulePage>
             final t = _yearMorphCtrl.value;
             final slideT =
                 Curves.easeInOutCubic.transform((t / 0.68).clamp(0.0, 1.0));
-            return Opacity(
-              opacity: (1.0 - slideT).clamp(0.0, 1.0),
-              child: Transform.translate(
-                offset: Offset(0, 52.0 * slideT),
+            return Transform.translate(
+              offset: Offset(0, 52.0 * slideT),
+              child: FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(
+                    (1.0 - slideT).clamp(0.0, 1.0)),
                 child: child,
               ),
             );
@@ -2538,7 +2624,8 @@ class _SchedulePageState extends State<SchedulePage>
                 onNotification: _onScrollNotification,
                 child: isWide
                     ? SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
+                        controller: _scrollCtrl,
+                        physics: const ClampingScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2559,6 +2646,7 @@ class _SchedulePageState extends State<SchedulePage>
                         ),
                       )
                     : ListView(
+                        controller: _scrollCtrl,
                         padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset),
                         children: [
                           if (hasPartner) ...[
@@ -2582,10 +2670,11 @@ class _SchedulePageState extends State<SchedulePage>
                     final fade = 1.0 -
                         Curves.easeOutQuad
                             .transform((t / 0.56).clamp(0.0, 1.0));
-                    return Opacity(
-                      opacity: fade.clamp(0.0, 1.0),
-                      child: Transform.translate(
-                        offset: Offset(0, 28.0 * (1.0 - fade)),
+                    return Transform.translate(
+                      offset: Offset(0, 28.0 * (1.0 - fade)),
+                      child: FadeTransition(
+                        opacity:
+                            AlwaysStoppedAnimation<double>(fade.clamp(0.0, 1.0)),
                         child: child,
                       ),
                     );
@@ -2818,11 +2907,11 @@ class _FullScreenYearViewPageState extends State<_FullScreenYearViewPage> {
                   widget.anchorMonthGetter(),
                 );
                 final scale = 1.78 - 0.78 * yT;
-                return Opacity(
-                  opacity: yT.clamp(0.0, 1.0),
-                  child: Transform.scale(
-                    scale: scale,
-                    alignment: anchor,
+                return Transform.scale(
+                  scale: scale,
+                  alignment: anchor,
+                  child: FadeTransition(
+                    opacity: AlwaysStoppedAnimation<double>(yT.clamp(0.0, 1.0)),
                     child: child,
                   ),
                 );

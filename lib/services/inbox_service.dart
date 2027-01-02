@@ -21,6 +21,8 @@ class InboxMessage {
   final DateTime createdAt;
   final bool? isSent; // true: 我发出的 | false: 我收到的 | null: 历史兼容
   bool isRead;
+  final String? careId; // 天气提醒唯一 ID（用于「已收到」回执配对）
+  bool isAcknowledged; // 收到方是否已点「收到」/ 发送方是否已收到确认
 
   InboxMessage({
     required this.id,
@@ -30,6 +32,8 @@ class InboxMessage {
     required this.createdAt,
     this.isSent,
     this.isRead = false,
+    this.careId,
+    this.isAcknowledged = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -40,6 +44,8 @@ class InboxMessage {
     "createdAt": createdAt.toIso8601String(),
     if (isSent != null) "isSent": isSent,
     "isRead": isRead,
+    if (careId != null) "careId": careId,
+    if (isAcknowledged) "isAcknowledged": true,
   };
 
   factory InboxMessage.fromJson(Map<String, dynamic> json) {
@@ -57,6 +63,8 @@ class InboxMessage {
           DateTime.now(),
       isSent: json["isSent"] is bool ? json["isSent"] as bool : null,
       isRead: json["isRead"] == true,
+      careId: json["careId"]?.toString(),
+      isAcknowledged: json["isAcknowledged"] == true,
     );
   }
 }
@@ -109,6 +117,8 @@ class InboxService extends ChangeNotifier {
     required String title,
     required String body,
     bool? isSent,
+    String? careId,
+    bool isAcknowledged = false,
   }) async {
     final msg = InboxMessage(
       id: "${DateTime.now().microsecondsSinceEpoch}",
@@ -118,6 +128,8 @@ class InboxService extends ChangeNotifier {
       createdAt: DateTime.now(),
       isSent: isSent,
       isRead: false,
+      careId: careId,
+      isAcknowledged: isAcknowledged,
     );
     _messages.insert(0, msg);
     if (_messages.length > 60) {
@@ -125,6 +137,22 @@ class InboxService extends ChangeNotifier {
     }
     notifyListeners();
     await _persist();
+  }
+
+  /// 将指定 careId 的天气提醒标记为「已收到 / 对方已收到」
+  Future<bool> acknowledgeCare(String careId) async {
+    bool changed = false;
+    for (final m in _messages) {
+      if (m.careId == careId && !m.isAcknowledged) {
+        m.isAcknowledged = true;
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyListeners();
+      await _persist();
+    }
+    return changed;
   }
 
   Future<void> markAllRead() async {

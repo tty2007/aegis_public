@@ -22,6 +22,10 @@ const DEFAULT_KID = "C5PU4T965G";
 // 按「位置 + 日期」内存缓存日出日落时间，每天每区域只调一次 /v7/astronomy/sun，直接省一半额度
 const sunCache = new Map<string, { sunrise: string | null; sunset: string | null }>();
 
+// 按搜索关键词内存缓存和风 GeoAPI 城市搜索结果（TTL 24 小时），避免重复搜索消耗额度
+const CITY_CACHE_TTL_MS = 24 * 3600 * 1000;
+const cityCache = new Map<string, { ts: number; locations: unknown[] }>();
+
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i++) {
@@ -107,15 +111,89 @@ Deno.serve(async (req: Request) => {
 
     let lat: number | null = null;
     let lon: number | null = null;
+    let action = "";
+    let queryText = "";
 
     if (req.method === "GET") {
       const url = new URL(req.url);
+      action = (url.searchParams.get("action") ?? "").trim();
+      queryText = (url.searchParams.get("q") ?? "").trim();
       lat = Number(url.searchParams.get("lat"));
       lon = Number(url.searchParams.get("lon"));
     } else {
       const body = await req.json().catch(() => ({}));
+      action = String(body?.action ?? "").trim();
+      queryText = String(body?.q ?? "").trim();
       lat = Number(body?.lat);
       lon = Number(body?.lon);
+    }
+
+    // 城市搜索分支：调用和风 GeoAPI /geo/v2/city/lookup（含 24h 内存缓存）
+    if (action === "city_lookup") {
+      if (!queryText || queryText.length > 40) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "invalid_query" }),
+          { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
+        );
+      }
+
+      const cacheKey = queryText.toLowerCase();
+      const cached = cityCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < CITY_CACHE_TTL_MS) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            source: "qweather_geo",
+            cached: true,
+            locations: cached.locations,
+          }),
+          { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
+        );
+      }
+
+      const jwt = await signQWeatherJwt(privateKeyPem, iss, sub, kid);
+      const geoUrl = `https://${host}/geo/v2/city/lookup?location=${encodeURIComponent(queryText)}&lang=zh&number=10`;
+      const geoRes = await fetch(geoUrl, {
+        headers: { Authorization: `Bearer ${jwt}` },
+      });
+
+      if (!geoRes.ok) {
+        const bodyText = await geoRes.text().catch(() => "");
+        return new Response(
+          JSON.stringify({ ok: false, error: "qweather_geo_http_error", status: geoRes.status, detail: bodyText }),
+          { status: 502, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
+        );
+      }
+
+      const geoJson = await geoRes.json().catch(() => null);
+      const rawList = (geoJson && String(geoJson.code) === "200" && Array.isArray(geoJson.location))
+        ? geoJson.location
+        : [];
+      const locations = rawList.map((item: Record<string, unknown>) => ({
+        name: String(item.name ?? "").trim(),
+        adm2: String(item.adm2 ?? "").trim(),
+        adm1: String(item.adm1 ?? "").trim(),
+        country: String(item.country ?? "").trim(),
+        lat: Number(item.lat),
+        lon: Number(item.lon),
+        rank: Number(item.rank ?? 0),
+        type: String(item.type ?? "").trim(),
+      })).filter((it: { name: string; lat: number; lon: number }) =>
+        it.name.length > 0 && Number.isFinite(it.lat) && Number.isFinite(it.lon)
+      );
+
+      if (cityCache.size > 300) cityCache.clear();
+      cityCache.set(cacheKey, { ts: Date.now(), locations });
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          source: "qweather_geo",
+          cached: false,
+          locations,
+        }),
+        { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
+      );
     }
 
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
