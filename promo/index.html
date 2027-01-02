@@ -3,56 +3,65 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aegis · 落笔小记 — 双人协作待办、月历日程与轻陪伴</title>
+  <title>Aegis · 落笔小记 — 把日常待办，过成有回应的温柔陪伴</title>
+  <meta name="description" content="Aegis（落笔小记）是一款专为重要的人准备的双人协作待办、农历月历、专注番茄钟与轻陪伴软件。实时同步，发出关心看得到对方已收到。" />
+  <meta name="theme-color" content="#eff6ff" id="themeColorMeta" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Aegis · 落笔小记 — 把日常待办，过成有回应的温柔陪伴" />
+  <meta property="og:description" content="双人实时同步、轻敲与回执、专注番茄钟、农历月历与多平台音乐联动。" />
+  <meta property="og:url" content="https://aegiswithu.icu/" />
+  <meta property="og:image" content="https://aegiswithu.icu/logo.png" />
+  <meta name="twitter:card" content="summary" />
   <link rel="icon" href="./logo.png" />
+  <link rel="apple-touch-icon" href="./logo.png" />
   <style>
     :root {
-      --bg: #eff6ff;
-      --bg-elevated: rgba(255, 255, 255, 0.84);
+      --bg: #f7f9fb;
+      --bg-elevated: rgba(255, 255, 255, 0.86);
       --bg-solid: #ffffff;
       --bg-muted: #f1f5f9;
       --text: #0f172a;
-      --text-muted: rgba(15, 23, 42, 0.62);
-      --text-subtle: rgba(15, 23, 42, 0.44);
+      --text-muted: rgba(15, 23, 42, 0.60);
+      --text-subtle: rgba(15, 23, 42, 0.42);
       --accent: #0284c7;
       --accent-soft: #38bdf8;
-      --accent-bg: rgba(2, 132, 199, 0.08);
+      --accent-bg: rgba(15, 23, 42, 0.045);
       --accent-pill-bg: #dbeafe;
       --border: rgba(15, 23, 42, 0.08);
-      --border-strong: rgba(2, 132, 199, 0.24);
-      --shadow-card: 0 22px 54px -20px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.04);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --shadow-card: 0 22px 54px -22px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.03);
       --shadow-app-card: 0 8px 22px -10px rgba(15, 23, 42, 0.10), 0 1px 4px rgba(15, 23, 42, 0.04);
-      --shadow-float: 0 32px 80px -22px rgba(2, 132, 199, 0.24), 0 8px 26px rgba(15, 23, 42, 0.10);
+      --shadow-float: 0 32px 76px -24px rgba(15, 23, 42, 0.16), 0 8px 24px rgba(15, 23, 42, 0.06);
       --green: #059669;
       --green-soft: #26c297;
-      --amber: #f59e0b;
-      --purple: #8b5cf6;
-      --pink: #ec4899;
-      --wx: #07c160;
-      --red: #ef4444;
-      --grid-line: rgba(15, 23, 42, 0.032);
+      --amber: #d97706;
+      --purple: #64748b;
+      --pink: #be185d;
+      --wx: #059669;
+      --red: #dc2626;
+      --grid-line: rgba(15, 23, 42, 0.028);
     }
 
     [data-theme="dark"] {
-      --bg: #0f172a;
-      --bg-elevated: rgba(21, 31, 50, 0.80);
-      --bg-solid: #151f32;
+      --bg: #0b1120;
+      --bg-elevated: rgba(19, 27, 43, 0.84);
+      --bg-solid: #131b2b;
       --bg-muted: rgba(15, 23, 42, 0.72);
-      --text: #f8fafc;
-      --text-muted: rgba(248, 250, 252, 0.66);
-      --text-subtle: rgba(248, 250, 252, 0.44);
-      --accent: #38bdf8;
-      --accent-soft: #7dd3fc;
-      --accent-bg: rgba(56, 189, 248, 0.14);
-      --accent-pill-bg: rgba(56, 189, 248, 0.20);
+      --text: #f1f5f9;
+      --text-muted: rgba(241, 245, 249, 0.64);
+      --text-subtle: rgba(241, 245, 249, 0.42);
+      --accent: #7dd3fc;
+      --accent-soft: #38bdf8;
+      --accent-bg: rgba(255, 255, 255, 0.06);
+      --accent-pill-bg: rgba(125, 211, 252, 0.16);
       --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(56, 189, 248, 0.30);
+      --border-strong: rgba(255, 255, 255, 0.18);
       --shadow-card: 0 26px 64px -22px rgba(0, 0, 0, 0.56);
       --shadow-app-card: 0 8px 22px -10px rgba(0, 0, 0, 0.46);
-      --shadow-float: 0 38px 94px -24px rgba(2, 132, 199, 0.34), 0 10px 30px rgba(0, 0, 0, 0.52);
+      --shadow-float: 0 38px 94px -24px rgba(0, 0, 0, 0.65), 0 10px 30px rgba(0, 0, 0, 0.42);
       --green: #34d399;
       --green-soft: #34d399;
-      --grid-line: rgba(255, 255, 255, 0.035);
+      --grid-line: rgba(255, 255, 255, 0.03);
     }
 
     * {
@@ -70,42 +79,73 @@
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.55;
+      background-color: var(--scene-bg, var(--bg)); color: var(--text); line-height: 1.55;
       overflow-x: hidden;
-      transition: background 0.45s cubic-bezier(0.22, 1, 0.36, 1), color 0.35s ease;
+      transition: background-color 1.4s cubic-bezier(0.22, 1, 0.36, 1), color 0.35s ease;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* 顶部滚动进度条 */
+    /* 顶部滚动进度条（克制单色细线） */
     .scroll-progress {
-      position: fixed; top: 0; left: 0; height: 2.5px; width: 0%; z-index: 200;
-      background: linear-gradient(90deg, var(--accent), var(--accent-soft), var(--purple));
-      box-shadow: 0 0 12px rgba(56, 189, 248, 0.55); pointer-events: none;
+      position: fixed; top: 0; left: 0; height: 2px; width: 0%; z-index: 200;
+      background: var(--text); opacity: 0.72; pointer-events: none;
     }
 
-    /* 极光流体背景 */
+    /* 克制柔雾氛围背景（纯 background-color + blur，全浏览器 1.6s 丝滑渐变过渡） */
     .aurora-bg { position: fixed; inset: 0; pointer-events: none; z-index: -2; overflow: hidden; }
     .aurora-bg::before {
       content: ""; position: absolute; inset: 0;
       background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-      background-size: 56px 56px;
-      mask-image: radial-gradient(ellipse 80% 60% at 50% 30%, #000 30%, transparent 80%);
+      background-size: 64px 64px;
+      mask-image: radial-gradient(ellipse 75% 58% at 50% 35%, #000 22%, transparent 78%);
     }
-    .orb { position: absolute; border-radius: 50%; filter: blur(92px); opacity: 0.40; will-change: transform; animation: orbFloat 18s ease-in-out infinite alternate; }
-    [data-theme="dark"] .orb { opacity: 0.25; }
-    .orb-1 { width: 540px; height: 540px; top: -140px; left: -120px; background: radial-gradient(circle, #38bdf8, transparent 70%); }
-    .orb-2 { width: 500px; height: 500px; top: 180px; right: -120px; background: radial-gradient(circle, #a78bfa, transparent 70%); animation-duration: 22s; animation-delay: -5s; }
-    .orb-3 { width: 440px; height: 440px; bottom: -100px; left: 30%; background: radial-gradient(circle, #34d399, transparent 72%); opacity: 0.24; animation-duration: 26s; animation-delay: -9s; }
+    .film-grain {
+      position: fixed; inset: 0; pointer-events: none; z-index: 150;
+      opacity: 0.022;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+    [data-theme="dark"] .film-grain { opacity: 0.03; }
+    .orb {
+      position: absolute; border-radius: 50%; filter: blur(96px);
+      opacity: 0.72; will-change: transform, background-color;
+      contain: layout style paint;
+      transition: background-color 1.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.8s ease;
+      animation: orbFloat 22s ease-in-out infinite alternate;
+    }
+    [data-theme="dark"] .orb { opacity: 0.38; }
+    .orb-1 { width: 560px; height: 560px; top: -180px; left: -140px; background-color: var(--orb1, #dbeafe); }
+    .orb-2 { width: 520px; height: 520px; top: 160px; right: -160px; background-color: var(--orb2, #e2e8f0); animation-duration: 26s; animation-delay: -6s; }
+    .orb-3 { width: 460px; height: 460px; bottom: -140px; left: 28%; background-color: var(--orb3, #f1f5f9); animation-duration: 30s; animation-delay: -10s; }
     @keyframes orbFloat { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(48px, 34px, 0) scale(1.12); } }
 
-    /* 顶部悬浮液态玻璃导航栏 */
-    .nav-wrap { position: fixed; top: 18px; left: 0; right: 0; z-index: 100; display: flex; justify-content: center; padding: 0 20px; pointer-events: none; }
+    /* 顶部悬浮液态玻璃导航栏（滚动后收紧微动效） */
+    .nav-wrap { position: fixed; top: 18px; left: 0; right: 0; z-index: 100; display: flex; justify-content: center; padding: 0 20px; pointer-events: none; transition: top 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+    .nav-wrap.scrolled { top: 12px; }
     .nav-bar {
       pointer-events: auto; display: flex; align-items: center; gap: 22px;
       padding: 8px 10px 8px 14px; border-radius: 999px;
       background: var(--bg-elevated); border: 1px solid var(--border);
       backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
       box-shadow: 0 12px 34px -12px rgba(15, 23, 42, 0.14);
+      transition: padding 0.35s cubic-bezier(0.22, 1, 0.36, 1), gap 0.35s ease, box-shadow 0.35s ease, background 0.35s ease, border-color 0.35s ease;
+    }
+    .nav-wrap.scrolled .nav-bar {
+      padding: 6px 8px 6px 12px;
+      gap: 16px;
+      box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.22);
+      border-color: var(--border-strong);
+    }
+    [data-theme="dark"] .nav-wrap.scrolled .nav-bar {
+      background: rgba(15, 23, 42, 0.88);
+      box-shadow: 0 20px 46px -12px rgba(0, 0, 0, 0.62);
+    }
+
+    /* 3D 倾斜时的玻璃反光扫光层 */
+    .phone-frame { position: relative; overflow: hidden; }
+    .phone-frame::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 5;
+      background: radial-gradient(280px circle at var(--gx, 50%) var(--gy, 20%), rgba(255, 255, 255, 0.22), transparent 60%);
+      opacity: var(--glare, 0); transition: opacity 0.28s ease;
     }
     .brand { display: flex; align-items: center; gap: 9px; text-decoration: none; color: var(--text); font-weight: 800; font-size: 15.5px; letter-spacing: -0.02em; white-space: nowrap; }
     .logo-mark {
@@ -170,8 +210,9 @@
       from { transform: scale(0.75); opacity: 0.72; }
       to   { transform: scale(1.65); opacity: 0; }
     }
-    .btn-primary-sm { text-decoration: none; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, var(--accent), #0369a1); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 8px 20px -6px rgba(2, 132, 199, 0.52); white-space: nowrap; }
-    [data-theme="dark"] .btn-primary-sm { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #061322; }
+    .btn-primary-sm { text-decoration: none; padding: 8px 16px; border-radius: 999px; background: #0f172a; color: #ffffff; font-size: 13px; font-weight: 600; white-space: nowrap; transition: opacity 0.2s ease, transform 0.2s ease; }
+    .btn-primary-sm:hover { opacity: 0.88; transform: translateY(-1px); }
+    [data-theme="dark"] .btn-primary-sm { background: #f8fafc; color: #0f172a; }
 
     /* 右侧数字进度导航 */
     .chapter-dots {
@@ -223,10 +264,112 @@
       background: var(--accent-bg); border: 1px solid var(--border-strong);
       margin-bottom: 18px; white-space: nowrap;
     }
+    /* 顶栏当前章节纵向翻页指示 */
+    .nav-chapter {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-size: 12.5px; font-weight: 600; color: var(--text-muted);
+      padding-left: 12px; border-left: 1px solid var(--border);
+      height: 18px; overflow: hidden; white-space: nowrap;
+    }
+    .nav-chapter-text {
+      display: inline-block; min-width: 64px; text-align: center;
+      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease;
+    }
+    .nav-chapter-text.swap { opacity: 0; transform: translateY(-10px); }
+    @media (max-width: 640px) { .nav-chapter { display: none; } }
+
+    /* 标题「书页拉开」遮罩显现动画 */
     .slide-copy h2 {
       font-size: clamp(30px, 3.4vw, 44px); line-height: 1.2;
       letter-spacing: -0.03em; font-weight: 800; margin-bottom: 16px;
       text-wrap: balance;
+      clip-path: inset(0 0 100% 0);
+      transform: translate3d(0, 18px, 0);
+      transition: clip-path 0.82s cubic-bezier(0.22, 1, 0.36, 1), transform 0.82s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .slide.in-view .slide-copy h2 {
+      clip-path: inset(0 0 0% 0);
+      transform: translate3d(0, 0, 0);
+    }
+
+    /* 双层精密跟随光标（中心微点 + 阻尼外环）与点击涟漪微光（仅桌面端） */
+    .soft-cursor {
+      position: fixed; top: 0; left: 0; width: 30px; height: 30px;
+      border-radius: 50%; border: 1px solid var(--text);
+      opacity: 0; pointer-events: none; z-index: 300;
+      transform: translate3d(-100px, -100px, 0) scale(1);
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.24s ease,
+                  border-color 0.24s ease,
+                  background-color 0.24s ease,
+                  box-shadow 0.24s ease;
+    }
+    .soft-cursor.visible { opacity: 0.28; }
+    .soft-cursor.hover {
+      width: 50px; height: 50px; opacity: 0.42;
+      background-color: rgba(15, 23, 42, 0.045);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.06);
+    }
+    [data-theme="dark"] .soft-cursor.hover {
+      background-color: rgba(255, 255, 255, 0.07);
+      box-shadow: 0 0 0 4px rgba(125, 211, 252, 0.08);
+    }
+    .soft-cursor.card-hover {
+      width: 40px; height: 40px; opacity: 0.36;
+      border-style: solid;
+    }
+    .soft-cursor.down {
+      width: 22px; height: 22px; opacity: 0.65;
+    }
+    .cursor-dot {
+      position: fixed; top: 0; left: 0; width: 5px; height: 5px;
+      border-radius: 50%; background: var(--text);
+      opacity: 0; pointer-events: none; z-index: 301;
+      transform: translate3d(-100px, -100px, 0);
+      transition: opacity 0.2s ease, transform 0.06s linear;
+    }
+    .cursor-dot.visible { opacity: 0.82; }
+    .cursor-dot.hover { opacity: 0.35; }
+
+    /* 点击同心扩散涟漪 + 极细放射微光 */
+    .click-burst {
+      position: fixed; left: 0; top: 0; width: 0; height: 0;
+      pointer-events: none; z-index: 299;
+    }
+    .click-ring {
+      position: absolute; left: 0; top: 0;
+      width: 10px; height: 10px; margin: -5px 0 0 -5px;
+      border-radius: 50%; border: 1.2px solid var(--text);
+      opacity: 0.55;
+      animation: clickRingOut 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .click-ring.r2 {
+      border-width: 0.9px;
+      border-color: var(--accent);
+      animation-duration: 0.78s;
+      animation-delay: 0.05s;
+      opacity: 0.48;
+    }
+    @keyframes clickRingOut {
+      0%   { transform: scale(0.7); opacity: 0.58; }
+      100% { transform: scale(5.4); opacity: 0; }
+    }
+    .click-spark {
+      position: absolute; left: 0; top: 0;
+      width: 7px; height: 1.4px; margin: -0.7px 0 0 -3.5px;
+      border-radius: 99px; background: var(--text);
+      opacity: 0.62;
+      animation: clickSparkOut 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes clickSparkOut {
+      0%   { transform: rotate(var(--ang)) translateX(8px) scaleX(0.6); opacity: 0.68; }
+      100% { transform: rotate(var(--ang)) translateX(30px) scaleX(1.1); opacity: 0; }
+    }
+
+    @media (hover: none), (pointer: coarse), (max-width: 920px) {
+      .soft-cursor, .cursor-dot, .click-burst { display: none !important; }
     }
     .slide-copy p.desc {
       font-size: 16px; color: var(--text-muted); line-height: 1.75;
@@ -297,20 +440,17 @@
       text-wrap: balance;
     }
     .gradient-text {
-      background: linear-gradient(115deg, var(--accent) 0%, #6366f1 48%, #ec4899 100%);
-      background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
-      animation: shimmer 7s ease-in-out infinite alternate;
+      color: var(--accent);
     }
-    @keyframes shimmer { 0% { background-position: 0% center; } 100% { background-position: 100% center; } }
     .hero-lead { font-size: clamp(15.5px, 1.6vw, 18px); color: var(--text-muted); max-width: 560px; line-height: 1.75; text-wrap: pretty; }
     .hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
     .btn-hero {
       text-decoration: none; display: inline-flex; align-items: center; gap: 8px;
       padding: 14px 28px; border-radius: 16px; font-size: 15px; font-weight: 700;
-      border: 1px solid transparent; transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+      border: 1px solid transparent; transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
     }
-    .btn-hero.primary { background: linear-gradient(135deg, var(--accent), #0369a1); color: #fff; box-shadow: 0 16px 36px -10px rgba(2, 132, 199, 0.56); }
-    [data-theme="dark"] .btn-hero.primary { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #061322; }
+    .btn-hero.primary { background: #0f172a; color: #ffffff; box-shadow: 0 12px 26px -10px rgba(15, 23, 42, 0.32); }
+    [data-theme="dark"] .btn-hero.primary { background: #f8fafc; color: #0f172a; box-shadow: 0 12px 28px -12px rgba(255, 255, 255, 0.22); }
     .btn-hero.primary:hover { transform: translateY(-2px) scale(1.02); }
     .btn-hero.ghost { background: var(--bg-elevated); color: var(--text); border-color: var(--border); backdrop-filter: blur(12px); }
     .btn-hero.ghost:hover { transform: translateY(-2px); border-color: var(--border-strong); }
@@ -441,40 +581,89 @@
     .ack-badge.ok { color: var(--green); }
     .ack-badge.wait { color: var(--text-subtle); }
 
-    /* 音乐联动宽屏舞台 */
+    /* 音乐联动宽屏舞台（干净克制的磨砂质感） */
     .music-stage {
       width: min(460px, 100%); padding: 30px 26px; border-radius: 30px;
-      background: linear-gradient(140deg, rgba(236,72,153,0.12), rgba(139,92,246,0.12));
-      border: 1px solid rgba(236,72,153,0.26); box-shadow: var(--shadow-card);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border); box-shadow: var(--shadow-card);
       display: flex; flex-direction: column; gap: 22px; backdrop-filter: blur(18px);
     }
     .music-row { display: flex; align-items: center; gap: 18px; }
     .eq { display: flex; align-items: flex-end; gap: 4px; height: 42px; width: 42px; flex-shrink: 0; }
-    .eq span { flex: 1; border-radius: 4px; background: linear-gradient(180deg, var(--pink), var(--purple)); animation: eqBounce 0.85s ease-in-out infinite alternate; }
+    .eq span { flex: 1; border-radius: 4px; background: var(--text); opacity: 0.78; animation: eqBounce 0.85s ease-in-out infinite alternate; }
     .eq span:nth-child(2) { animation-delay: -0.25s; }
     .eq span:nth-child(3) { animation-delay: -0.55s; }
     .eq span:nth-child(4) { animation-delay: -0.15s; }
     @keyframes eqBounce { from { height: 22%; } to { height: 100%; } }
     .music-pills { display: flex; gap: 10px; flex-wrap: wrap; }
-    .music-pill { padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; border: 1px solid var(--border); background: var(--bg-solid); color: var(--text-muted); transition: all 0.35s ease; }
-    .music-pill.active { background: var(--pink); color: #fff; border-color: transparent; box-shadow: 0 8px 20px -6px rgba(236,72,153,0.65); }
+    .music-pill { padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--bg-solid); color: var(--text-muted); transition: all 0.35s ease; }
+    .music-pill.active { background: #0f172a; color: #ffffff; border-color: transparent; }
+    [data-theme="dark"] .music-pill.active { background: #f8fafc; color: #0f172a; }
 
-    /* 天气粒子大舞台 */
+    /* 天气粒子大舞台（Apple Weather 质感 + 平滑氛围过渡 + 光学高光边） */
     .weather-stage {
-      width: min(500px, 100%); height: 320px; border-radius: 30px; overflow: hidden;
-      padding: 24px; display: flex; flex-direction: column; justify-content: space-between;
-      color: #fff; position: relative; box-shadow: var(--shadow-float);
-      background: linear-gradient(160deg, #0c1f3e 0%, #163b6e 100%);
-      transition: background 0.8s ease;
+      width: min(500px, 100%); height: 332px; border-radius: 32px; overflow: hidden;
+      padding: 26px 26px 22px; display: flex; flex-direction: column; justify-content: space-between;
+      color: #fff; position: relative;
+      box-shadow: 0 34px 80px -24px rgba(15, 23, 42, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+      background-color: #10203a;
+      transition: background-color 1.1s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.4s ease;
     }
-    .weather-stage.rain { background: linear-gradient(160deg, #1e293b 0%, #334155 100%); }
-    .weather-stage.snow { background: linear-gradient(160deg, #334155 0%, #64748b 100%); }
-    .weather-stage.sunset { background: linear-gradient(160deg, #7c2d12 0%, #ea580c 52%, #fbbf24 100%); }
-    .weather-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    .wx-row { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-    .aqi-badge { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(16,185,129,0.24); border: 1px solid rgba(52,211,153,0.45); color: #a7f3d0; }
-    .wx-tag { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.24); backdrop-filter: blur(8px); }
-    .wx-tag.active { background: rgba(255,255,255,0.34); }
+    .weather-stage::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+      background: linear-gradient(175deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.0) 42%, rgba(0,0,0,0.20) 100%);
+    }
+    .weather-stage.rain { background-color: #243342; }
+    .weather-stage.snow { background-color: #4a5c70; }
+    .weather-stage.sunset { background-color: #7c4d3e; }
+    .weather-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+    .wx-row { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .wx-loc {
+      font-size: 14px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.92;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .wx-center {
+      position: relative; z-index: 2; margin: auto 0;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+    }
+    .wx-temp-line { display: flex; align-items: flex-end; gap: 14px; }
+    .wx-temp {
+      font-size: 74px; font-weight: 200; letter-spacing: -0.05em; line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      transition: opacity 0.3s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .wx-cond {
+      font-size: 20px; font-weight: 600; opacity: 0.94; padding-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+    .wx-sub {
+      font-size: 13px; font-weight: 500; opacity: 0.80; letter-spacing: 0.01em;
+      transition: opacity 0.3s ease;
+    }
+    .wx-swap { opacity: 0 !important; transform: translateY(6px); }
+    .aqi-badge {
+      padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .wx-tag {
+      position: relative; overflow: hidden;
+      padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.10); border: 1px solid rgba(255, 255, 255, 0.16);
+      color: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      transition: background 0.35s ease, color 0.35s ease, border-color 0.35s ease;
+    }
+    .wx-tag.active {
+      background: rgba(255, 255, 255, 0.24); border-color: rgba(255, 255, 255, 0.38); color: #ffffff;
+    }
+    .wx-tag.active::after {
+      content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+      background: rgba(255, 255, 255, 0.72);
+      transform-origin: left center;
+      animation: wxProgress 4.8s linear forwards;
+    }
+    @keyframes wxProgress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
     /* 我的页内部 */
     .prof-label { font-size: 10.5px; font-weight: 700; color: var(--text-subtle); padding: 2px 5px 0; }
@@ -487,11 +676,77 @@
     .swatch { border-radius: 14px; padding: 10px 6px; text-align: center; color: #fff; font-size: 12px; font-weight: 700; }
     .swatch small { display: block; font-size: 10px; font-weight: 500; opacity: 0.86; margin-top: 2px; }
 
-    /* 末尾 CTA */
+    /* 屏 9 极简开放式收尾（克制留白、无 AI 味霓虹渐变框） */
+    #s9 { padding-bottom: 34px; flex-direction: column; justify-content: center; }
+    .finale-wrap {
+      width: min(760px, 100%);
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      padding: 40px 20px;
+    }
+    .finale-logo {
+      position: relative; display: grid; place-items: center;
+      width: 112px; height: 112px; margin-bottom: 28px;
+    }
+    .finale-ring {
+      position: absolute; border-radius: 50%;
+      border: 1px solid rgba(2, 132, 199, 0.22);
+      pointer-events: none;
+      animation: finaleRipple 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    [data-theme="dark"] .finale-ring { border-color: rgba(125, 211, 252, 0.22); }
+    .finale-ring.r1 { width: 84px; height: 84px; }
+    .finale-ring.r2 { width: 84px; height: 84px; animation-delay: 2.2s; }
+    @keyframes finaleRipple {
+      0%   { transform: scale(0.95); opacity: 0.55; }
+      100% { transform: scale(1.95); opacity: 0; }
+    }
+    .finale-logo img {
+      position: relative; z-index: 1;
+      width: 68px; height: 68px; border-radius: 19px;
+      box-shadow: 0 14px 34px -10px rgba(15, 23, 42, 0.16);
+    }
+    .finale-title {
+      font-size: clamp(36px, 5vw, 58px);
+      font-weight: 800; letter-spacing: -0.04em; line-height: 1.12;
+      color: var(--text); margin-bottom: 16px; text-wrap: balance;
+    }
+    .finale-sub {
+      font-size: 16.5px; color: var(--text-muted); line-height: 1.72;
+      max-width: 440px; margin-bottom: 34px; text-wrap: pretty;
+    }
+    .finale-btn-primary {
+      position: relative; overflow: hidden;
+      background: #0f172a; color: #ffffff;
+      box-shadow: 0 14px 30px -10px rgba(15, 23, 42, 0.35);
+    }
+    [data-theme="dark"] .finale-btn-primary {
+      background: #f8fafc; color: #0f172a;
+      box-shadow: 0 14px 34px -12px rgba(255, 255, 255, 0.22);
+    }
+    .finale-btn-primary::after {
+      content: ""; position: absolute; top: 0; left: -120%; width: 65%; height: 100%;
+      background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+      animation: btnSheen 4.8s ease-in-out infinite;
+    }
+    [data-theme="dark"] .finale-btn-primary::after {
+      background: linear-gradient(110deg, transparent, rgba(15, 23, 42, 0.14), transparent);
+    }
+    @keyframes btnSheen {
+      0%, 58% { left: -120%; }
+      100%    { left: 160%; }
+    }
+    .finale-meta {
+      margin-top: 18px; font-size: 12.5px; color: var(--text-subtle);
+      letter-spacing: 0.02em;
+    }
+    .finale-footer {
+      position: absolute; bottom: 24px; left: 0; right: 0; text-align: center;
+      font-size: 12.5px; color: var(--text-subtle); letter-spacing: 0.02em;
+    }
+    /* 末屏极光球也收敛为干净的浅蓝与柔灰，避免紫粉霓虹感 */
     .cta-box {
       width: min(760px, 100%); text-align: center; padding: 64px 30px; border-radius: 36px;
-      background: linear-gradient(135deg, rgba(2,132,199,0.12), rgba(139,92,246,0.12));
-      border: 1px solid var(--border-strong); backdrop-filter: blur(18px);
+      background: transparent; border: none;
     }
 
     @media (max-width: 920px) {
@@ -508,9 +763,60 @@
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       .reveal { opacity: 1; transform: none; }
     }
+    /* 隐藏彩蛋：柔和顶部小纸条、彩带雨与流星 */
+    .egg-toast {
+      position: fixed; top: 76px; left: 50%; z-index: 360;
+      transform: translate3d(-50%, -18px, 0) scale(0.96);
+      opacity: 0; pointer-events: none;
+      padding: 10px 18px; border-radius: 999px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 16px 38px -12px rgba(15, 23, 42, 0.20);
+      font-size: 13px; font-weight: 600; color: var(--text);
+      white-space: nowrap;
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+    }
+    .egg-toast.show {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0) scale(1);
+    }
+    .egg-confetti {
+      position: fixed; top: -18px; width: 7px; height: 12px; border-radius: 2px;
+      pointer-events: none; z-index: 350; opacity: 0.9;
+      animation: confettiDrop var(--dur, 2.8s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+    @keyframes confettiDrop {
+      0%   { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 0.95; }
+      100% { transform: translate3d(var(--dx, 40px), 108vh, 0) rotate(var(--rot, 540deg)); opacity: 0; }
+    }
+    .egg-meteor {
+      position: fixed; top: var(--sy, 12vh); left: var(--sx, 10vw);
+      width: 110px; height: 1.8px; border-radius: 99px;
+      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.85), #ffffff);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+      transform: rotate(24deg) translateX(0);
+      opacity: 0; pointer-events: none; z-index: 340;
+      animation: meteorFly 1.15s cubic-bezier(0.22, 1, 0.36, 1) var(--delay, 0s) forwards;
+    }
+    [data-theme="light"] .egg-meteor {
+      background: linear-gradient(90deg, transparent, rgba(2, 132, 199, 0.68), #0284c7);
+      box-shadow: 0 0 8px rgba(2, 132, 199, 0.30);
+    }
+    @keyframes meteorFly {
+      0%   { opacity: 0; transform: rotate(24deg) translateX(-40px); }
+      18%  { opacity: 0.95; }
+      100% { opacity: 0; transform: rotate(24deg) translateX(460px); }
+    }
+    #todoPctArc {
+      transition: stroke-dashoffset 0.72s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.35s ease;
+    }
+    .todo-pct-ring { cursor: pointer; }
   </style>
 </head>
 <body>
+  <div class="soft-cursor" id="softCursor" aria-hidden="true"></div>
+  <div class="cursor-dot" id="cursorDot" aria-hidden="true"></div>
+  <div class="film-grain" aria-hidden="true"></div>
   <div class="scroll-progress" id="scrollProgress"></div>
   <div class="aurora-bg" aria-hidden="true">
     <div class="orb orb-1"></div>
@@ -521,7 +827,8 @@
   <!-- 顶部悬浮液态玻璃导航栏 -->
   <div class="nav-wrap">
     <nav class="nav-bar">
-      <a class="brand" href="#s1"><img class="logo-mark" src="./logo.png" alt="Aegis Logo" /><span>Aegis · 落笔小记</span></a>
+      <a class="brand" id="brandLogoLink" href="#s1"><img class="logo-mark" src="./logo.png" alt="Aegis Logo" /><span>Aegis · 落笔小记</span></a>
+      <div class="nav-chapter" aria-hidden="true"><span class="nav-chapter-text" id="navChapterText">首页</span></div>
       <div class="nav-actions">
         <button class="theme-btn" id="themeBtn" aria-label="切换浅色或深色主题" title="切换浅色 / 深色主题">
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -595,15 +902,15 @@
             <div class="app-topbar"><span class="app-brand">Aegis</span><span class="app-tip-pill">✨ 今天也要元气满满！</span><span class="app-bell-ico">🔔</span></div>
             <div class="phone-content">
               <div class="app-card todo-summary">
-                <div class="todo-pct-ring">
+                <div class="todo-pct-ring" id="eggTodoRing">
                   <svg width="44" height="44" viewBox="0 0 48 48">
                     <defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient></defs>
                     <circle cx="24" cy="24" r="20" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="4.2"/>
-                    <circle cx="24" cy="24" r="20" fill="none" stroke="url(#tg)" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="125.66" stroke-dashoffset="47.7"/>
+                    <circle id="todoPctArc" cx="24" cy="24" r="20" fill="none" stroke="url(#tg)" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="125.66" stroke-dashoffset="47.7"/>
                   </svg>
-                  <span>62%</span>
+                  <span id="eggTodoPct">62%</span>
                 </div>
-                <div><strong style="font-size:15px;">日常待办</strong><div style="font-size:10.5px;color:var(--text-subtle);">已完成 5 / 8 项</div></div>
+                <div><strong style="font-size:15px;">日常待办</strong><div id="eggTodoSub" style="font-size:10.5px;color:var(--text-subtle);">已完成 5 / 8 项</div></div>
               </div>
               <div class="scope-row"><span class="scope-chip active">✓ 我的待办</span><span class="scope-chip">搭档的</span></div>
               <div class="app-card add-bar"><div class="add-mock">在我这儿记一条新待办</div><div class="add-btn-mock">＋ 添加</div></div>
@@ -676,13 +983,13 @@
   <section class="slide" id="s4">
     <div class="slide-inner">
       <div class="slide-copy">
-        <span class="step-index" style="color:var(--purple);background:rgba(139,92,246,0.12);border-color:rgba(139,92,246,0.28);">03 · 天文台番茄钟</span>
+        <span class="step-index">03 · 天文台番茄钟</span>
         <h2>金色彗星扫秒，<br />把专注做成一种仪式</h2>
         <p class="desc">开始专注后，数字温柔放大、金色指针沿表盘缓缓扫过，伴随柔和光晕呼吸。想更安静，还能一键切到全屏黑夜模式。</p>
         <ul class="feature-points">
-          <li><span class="pt-dot" style="background:var(--purple);"></span>时间数字会像翻页一样顺滑滚动</li>
-          <li><span class="pt-dot" style="background:var(--purple);"></span>点一下重置，指针会温柔倒转回起点</li>
-          <li><span class="pt-dot" style="background:var(--purple);"></span>手机屏幕朝下扣在桌上，自动开始专注</li>
+          <li><span class="pt-dot"></span>时间数字会像翻页一样顺滑滚动</li>
+          <li><span class="pt-dot"></span>点一下重置，指针会温柔倒转回起点</li>
+          <li><span class="pt-dot"></span>手机屏幕朝下扣在桌上，自动开始专注</li>
         </ul>
       </div>
       <div class="slide-visual">
@@ -716,13 +1023,13 @@
   <section class="slide" id="s5">
     <div class="slide-inner flip">
       <div class="slide-copy">
-        <span class="step-index" style="color:var(--green);background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.28);">04 · 实时双人闭环</span>
+        <span class="step-index">04 · 实时双人闭环</span>
         <h2>发出的每一句关心，<br />都有「已收到」的回应</h2>
         <p class="desc">看到对方那边下雨降温，一键发一句提醒。对方点下「收到」后，你这边立刻就能看到绿色回执，心里更踏实。</p>
         <ul class="feature-points">
-          <li><span class="pt-dot" style="background:var(--green);"></span>发送后对方手机马上弹窗并轻轻震动</li>
-          <li><span class="pt-dot" style="background:var(--green);"></span>发出的消息清楚显示「等待确认 / 已收到」</li>
-          <li><span class="pt-dot" style="background:var(--green);"></span>自带冷却时间，不怕手滑连发打扰</li>
+          <li><span class="pt-dot"></span>发送后对方手机马上弹窗并轻轻震动</li>
+          <li><span class="pt-dot"></span>发出的消息清楚显示「等待确认 / 已收到」</li>
+          <li><span class="pt-dot"></span>自带冷却时间，不怕手滑连发打扰</li>
         </ul>
       </div>
       <div class="slide-visual">
@@ -752,13 +1059,13 @@
   <section class="slide" id="s6">
     <div class="slide-inner">
       <div class="slide-copy">
-        <span class="step-index" style="color:var(--pink);background:rgba(236,72,153,0.12);border-color:rgba(236,72,153,0.28);">05 · 音乐联动</span>
+        <span class="step-index">05 · 音乐联动</span>
         <h2>不用打扰，<br />也知道 ta 此刻在听什么</h2>
         <p class="desc">只会同步音乐软件里的歌名，绝不读取聊天、短信等其他通知，既安心又有陪伴感。</p>
         <ul class="feature-points">
-          <li><span class="pt-dot" style="background:var(--pink);"></span>支持汽水音乐、网易云音乐、QQ音乐</li>
-          <li><span class="pt-dot" style="background:var(--pink);"></span>在个人页直接看到 ta 正在听的歌</li>
-          <li><span class="pt-dot" style="background:var(--pink);"></span>默认关闭，需要时自己在设置里打开</li>
+          <li><span class="pt-dot"></span>支持汽水音乐、网易云音乐、QQ音乐</li>
+          <li><span class="pt-dot"></span>在个人页直接看到 ta 正在听的歌</li>
+          <li><span class="pt-dot"></span>默认关闭，需要时自己在设置里打开</li>
         </ul>
       </div>
       <div class="slide-visual">
@@ -798,17 +1105,21 @@
         <div class="weather-stage" id="weatherStage">
           <canvas id="weatherCanvas"></canvas>
           <div class="wx-row">
-            <div>
-              <strong style="font-size:21px;" id="wxTitle">哈尔滨市 南岗区 · 晴夜 -16°C</strong><br />
-              <span style="font-size:13px;opacity:0.86;" id="wxSun">距日出还有 28 分钟</span>
-            </div>
+            <span class="wx-loc" id="wxLoc">哈尔滨市 · 南岗区</span>
             <span class="aqi-badge" id="wxAqi">空气优 · AQI 36</span>
           </div>
-          <div class="wx-row" id="wxTags" style="justify-content:flex-start;">
+          <div class="wx-center" id="wxCenter">
+            <div class="wx-temp-line">
+              <span class="wx-temp" id="wxTemp">-16°</span>
+              <span class="wx-cond" id="wxCond">晴夜</span>
+            </div>
+            <div class="wx-sub" id="wxSun">距日出还有 28 分钟 · 体感偏冷，注意保暖</div>
+          </div>
+          <div class="wx-row" id="wxTags" style="justify-content:flex-start;gap:7px;">
             <span class="wx-tag active">晴夜</span>
             <span class="wx-tag">细雨</span>
             <span class="wx-tag">初雪</span>
-            <span class="wx-tag">黄金日落</span>
+            <span class="wx-tag">日落</span>
           </div>
         </div>
       </div>
@@ -819,13 +1130,13 @@
   <section class="slide" id="s8">
     <div class="slide-inner">
       <div class="slide-copy">
-        <span class="step-index" style="color:var(--wx);background:rgba(7,193,96,0.12);border-color:rgba(7,193,96,0.28);">07 · 空间与安全</span>
+        <span class="step-index">07 · 空间与安全</span>
         <h2>双人空间井然有序，<br />隐私边界透明可控</h2>
         <p class="desc">支持微信一键登录，也能和邮箱账号绑在一起共用数据。私密空间只有你和绑定的人才能看到彼此的内容。</p>
         <ul class="feature-points">
-          <li><span class="pt-dot" style="background:var(--wx);"></span>微信与邮箱随时互通，换手机数据不丢</li>
-          <li><span class="pt-dot" style="background:var(--wx);"></span>多种关系主题可按心情自由切换</li>
-          <li><span class="pt-dot" style="background:var(--wx);"></span>重要权限默认关闭，一切由你做主</li>
+          <li><span class="pt-dot"></span>微信与邮箱随时互通，换手机数据不丢</li>
+          <li><span class="pt-dot"></span>多种关系主题可按心情自由切换</li>
+          <li><span class="pt-dot"></span>重要权限默认关闭，一切由你做主</li>
         </ul>
       </div>
       <div class="slide-visual">
@@ -870,22 +1181,25 @@
     </div>
   </section>
 
-  <!-- 屏 9：下载收尾 -->
+  <!-- 屏 9：下载收尾（开放式极简布局，克制配色） -->
   <section class="slide" id="s9">
     <div class="slide-inner center-col">
-      <div class="cta-box">
-        <div class="cta-logo-wrap">
-          <img class="logo-mark" src="./logo.png" alt="Aegis" style="width:64px;height:64px;border-radius:18px;" />
+      <div class="finale-wrap">
+        <div class="finale-logo">
+          <span class="finale-ring r1"></span>
+          <span class="finale-ring r2"></span>
+          <img class="logo-mark" src="./logo.png" alt="Aegis" />
         </div>
-        <h2 style="font-size:clamp(26px,3.2vw,40px);font-weight:800;letter-spacing:-0.03em;margin-bottom:14px;text-wrap:balance;">准备好开始你的「落笔小记」了吗？</h2>
-        <p style="font-size:16px;color:var(--text-muted);margin-bottom:30px;text-wrap:pretty;">立即下载安卓最新测试版，和重要的人一起开启日常同步与温柔陪伴。</p>
+        <h2 class="finale-title">准备好开始了吗？</h2>
+        <p class="finale-sub">和重要的人一起，把日常待办过成有回应的陪伴。</p>
         <div class="hero-cta">
-          <a class="btn-hero primary" href="https://github.com/tty2007/aegis_public/releases" target="_blank" rel="noopener">从 GitHub 下载</a>
+          <a class="btn-hero finale-btn-primary" href="https://github.com/tty2007/aegis_public/releases" target="_blank" rel="noopener">从 GitHub 下载</a>
           <a class="btn-hero ghost" href="https://gitee.com/Tong_Personal/aegis_public/releases" target="_blank" rel="noopener">从 Gitee 下载</a>
         </div>
+        <p class="finale-meta">免费体验 · 安卓版持续更新中</p>
       </div>
-      <p style="font-size:13px;color:var(--text-subtle);">Aegis · 落笔小记 · 陪你记好每一天</p>
     </div>
+    <footer class="finale-footer" id="finaleFooter">Aegis · 落笔小记 · 陪你记好每一天</footer>
   </section>
 
   <script>
@@ -898,7 +1212,14 @@
       void themeBtn.offsetWidth;
       themeBtn.classList.add("pop");
 
-      const applyTheme = () => html.setAttribute("data-theme", next);
+      const applyTheme = () => {
+        html.setAttribute("data-theme", next);
+        const meta = document.getElementById("themeColorMeta");
+        if (meta) meta.setAttribute("content", next === "dark" ? "#0b1120" : "#f7f9fb");
+        if (typeof applyScenePalette === "function" && currentSceneIdx >= 0) {
+          applyScenePalette(currentSceneIdx, true);
+        }
+      };
 
       if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         applyTheme();
@@ -931,21 +1252,78 @@
       });
     });
 
-    // 2. 顶部滚动进度条 + 随滚动连续渐显动态效果 + 右侧数字章节同步
+    // 2. 顶部滚动进度条 + 随滚动连续渐显 + 每屏专属氛围色 + 顶部栏收紧 + 右侧数字同步
     const progressEl = document.getElementById("scrollProgress");
+    const navWrapEl = document.querySelector(".nav-wrap");
     const slides = Array.from(document.querySelectorAll(".slide"));
     const dots = document.querySelectorAll("#chapterDots a");
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const scenePalettes = [
+      // [orb1, orb2, orb3, subtle page wash]
+      ["#bae6fd", "#cbd5e1", "#e0f2fe", "#f6f9fc"], // 01 Hero：清透浅冰
+      ["#93c5fd", "#bae6fd", "#dbeafe", "#f2f7fd"], // 02 待办：清爽晴蓝
+      ["#c7d2fe", "#bae6fd", "#e0e7ff", "#f3f5fc"], // 03 月历：安静雾靛
+      ["#cbd5e1", "#94a3b8", "#dbeafe", "#f1f4f8"], // 04 番茄钟：沉静灰蓝
+      ["#a7f3d0", "#bae6fd", "#d1fae5", "#f1faf6"], // 05 收件箱：温柔浅雾绿
+      ["#fbcfe8", "#e2e8f0", "#fce7f3", "#fbf4f8"], // 06 音乐：淡樱暖粉
+      ["#fde68a", "#bae6fd", "#fef3c7", "#fbf8f0"], // 07 天气：暖阳天蓝
+      ["#bbf7d0", "#cbd5e1", "#dcfce7", "#f2f9f5"], // 08 空间与安全：安心鼠尾草
+      ["#cbd5e1", "#e0f2fe", "#f1f5f9", "#f7f9fb"], // 09 下载：极简留白
+    ];
+    const scenePalettesDark = [
+      ["#1d4ed8", "#334155", "#0c4a6e", "#0b1120"], // 01 Hero
+      ["#0284c7", "#1e3a5f", "#0f2942", "#081221"], // 02 待办
+      ["#3730a3", "#1e3a8a", "#172554", "#0c1124"], // 03 月历
+      ["#334155", "#1e293b", "#0f172a", "#0a0f18"], // 04 番茄钟
+      ["#047857", "#134e4a", "#064e3b", "#071714"], // 05 收件箱
+      ["#9d174d", "#4c1d3d", "#1e293b", "#160d18"], // 06 音乐
+      ["#b45309", "#1e3a5f", "#451a03", "#16110a"], // 07 天气
+      ["#065f46", "#1e3a5f", "#052e16", "#081512"], // 08 空间与安全
+      ["#334155", "#1e3a5f", "#0f172a", "#0b1120"], // 09 下载
+    ];
+    let currentSceneIdx = -1;
+    const chapterTitles = ["首页", "日常待办", "月历日程", "专注番茄钟", "双人收件箱", "音乐联动", "多源天气", "空间与安全", "下载体验"];
+    const navChapterText = document.getElementById("navChapterText");
+    function applyScenePalette(idx, force = false) {
+      if (!force && idx === currentSceneIdx) return;
+      const isDark = html.getAttribute("data-theme") === "dark";
+      const list = isDark ? scenePalettesDark : scenePalettes;
+      if (!list[idx]) return;
+      currentSceneIdx = idx;
+      const [c1, c2, c3, bg] = list[idx];
+      document.documentElement.style.setProperty("--orb1", c1);
+      document.documentElement.style.setProperty("--orb2", c2);
+      document.documentElement.style.setProperty("--orb3", c3);
+      document.documentElement.style.setProperty("--scene-bg", bg);
+      if (navChapterText && chapterTitles[idx]) {
+        navChapterText.classList.add("swap");
+        setTimeout(() => {
+          navChapterText.textContent = chapterTitles[idx];
+          navChapterText.classList.remove("swap");
+        }, 160);
+      }
+    }
+
+    const slideCache = slides.map((slide) => ({
+      slide,
+      inner: slide.querySelector(".slide-inner"),
+      copyEl: slide.querySelector(".slide-copy"),
+      visEl: slide.querySelector(".slide-visual"),
+      flipSign: slide.querySelector(".slide-inner.flip") ? -1 : 1,
+    }));
 
     function updateScrollEffects() {
       const vh = window.innerHeight || 1;
       const max = document.documentElement.scrollHeight - vh;
       progressEl.style.width = (max > 0 ? (window.scrollY / max) * 100 : 0) + "%";
+      if (navWrapEl) navWrapEl.classList.toggle("scrolled", window.scrollY > 40);
 
       let activeIdx = 0;
       let minDist = Infinity;
 
-      slides.forEach((slide, idx) => {
+      for (let idx = 0; idx < slideCache.length; idx++) {
+        const { slide, inner, copyEl, visEl, flipSign } = slideCache[idx];
         const rect = slide.getBoundingClientRect();
         const centerDist = (rect.top + rect.height / 2) - vh / 2;
         const absDist = Math.abs(centerDist);
@@ -954,9 +1332,9 @@
           activeIdx = idx;
         }
 
-        if (reduceMotion) return;
-        const inner = slide.querySelector(".slide-inner");
-        if (!inner) return;
+        if (reduceMotion || !inner) continue;
+        // 离开视野较远时跳过无意义的样式重写，减轻滚动负担
+        if (absDist > vh * 1.4) continue;
 
         // 归一化距离：0 = 正居视口中央，1 = 离开约 0.85 屏
         const norm = Math.min(1, absDist / (vh * 0.85));
@@ -965,7 +1343,7 @@
 
         // 首屏在顶部、末屏在底部时，始终 100% 清晰无偏移
         const isFirstPinned = idx === 0 && window.scrollY < 48;
-        const isLastPinned = idx === slides.length - 1 && window.scrollY >= max - 64;
+        const isLastPinned = idx === slideCache.length - 1 && window.scrollY >= max - 64;
         const finalVis = (isFirstPinned || isLastPinned) ? 1 : eased;
         const opacity = 0.08 + 0.92 * finalVis;
         const dir = centerDist >= 0 ? 1 : -1;
@@ -975,12 +1353,8 @@
         inner.style.opacity = opacity.toFixed(3);
         inner.style.transform = `translate3d(0, ${translateY.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
 
-        // 文案与展示框错层视差 + 3D 景深翻转入场
-        const copyEl = slide.querySelector(".slide-copy");
-        const visEl = slide.querySelector(".slide-visual");
         if (copyEl && visEl) {
           const parallax = Math.max(-1, Math.min(1, centerDist / vh));
-          const flipSign = slide.querySelector(".slide-inner.flip") ? -1 : 1;
           const rotY = parallax * 13 * flipSign;
           const rotX = -parallax * 7;
           const zShift = -Math.abs(parallax) * 48;
@@ -988,13 +1362,28 @@
           visEl.style.transform = `perspective(1400px) translate3d(0, ${(parallax * -30).toFixed(1)}px, ${zShift.toFixed(1)}px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
         }
         slide.classList.toggle("in-view", finalVis > 0.32);
-      });
+      }
 
-      if (window.scrollY >= max - 64) activeIdx = slides.length - 1;
+      if (window.scrollY >= max - 64) activeIdx = slideCache.length - 1;
       dots.forEach((d, i) => d.classList.toggle("active", i === activeIdx));
+      applyScenePalette(activeIdx);
     }
 
-    // 鼠标悬停 3D 立体倾斜 + 高光跟随
+    // 键盘方向键 / PageUp / PageDown 平滑切屏
+    window.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key;
+      if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "PageDown" && key !== "PageUp") return;
+      const targetIdx = (key === "ArrowDown" || key === "PageDown")
+        ? Math.min(slides.length - 1, currentSceneIdx + 1)
+        : Math.max(0, currentSceneIdx - 1);
+      if (targetIdx !== currentSceneIdx && slides[targetIdx]) {
+        e.preventDefault();
+        slides[targetIdx].scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+
+    // 鼠标悬停 3D 立体倾斜 + 动态反向阴影 + 玻璃反光
     if (!reduceMotion) {
       document.querySelectorAll(".phone-frame, .zen-card, .inbox-stage, .music-stage, .weather-stage, .cta-box").forEach((el) => {
         el.addEventListener("pointermove", (e) => {
@@ -1004,13 +1393,22 @@
           const py = (e.clientY - r.top) / r.height;
           el.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
           el.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+          el.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
+          el.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
+          el.style.setProperty("--glare", "1");
           const rx = (py - 0.5) * -14;
           const ry = (px - 0.5) * 16;
+          const sx = (0.5 - px) * 26;
+          const sy = (0.5 - py) * 20 + 22;
+          const isDark = html.getAttribute("data-theme") === "dark";
           el.style.animationPlayState = "paused";
           el.style.transform = `perspective(1100px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateZ(14px) scale(1.02)`;
+          el.style.boxShadow = `${sx.toFixed(0)}px ${sy.toFixed(0)}px 72px -18px ${isDark ? "rgba(2,132,199,0.42)" : "rgba(15,23,42,0.22)"}, 0 10px 28px rgba(15,23,42,0.10)`;
         }, { passive: true });
         el.addEventListener("pointerleave", () => {
           el.style.transform = "";
+          el.style.boxShadow = "";
+          el.style.setProperty("--glare", "0");
           el.style.animationPlayState = "running";
         }, { passive: true });
       });
@@ -1064,45 +1462,126 @@
       musicPills.forEach((p, i) => p.classList.toggle("active", i === mIdx));
     }, 3500);
 
-    // 7. 天气粒子自动演示
+    // 7. 高质感多源天气粒子舞台（双景深粒子 + 月晕 / 落日地平线光晕 + 平滑数字切换）
     const wxStage = document.getElementById("weatherStage"), wxCanvas = document.getElementById("weatherCanvas"), wxCtx = wxCanvas.getContext("2d");
     const wxModes = ["clear", "rain", "snow", "sunset"];
     const wxMeta = {
-      clear: ["哈尔滨市 南岗区 · 晴夜 -16°C", "距日出还有 28 分钟", "空气优 · AQI 36", "rgba(16,185,129,0.24)"],
-      rain: ["杭州市 西湖区 · 细雨 14°C", "2 小时后降雨概率 70%，记得带伞", "空气优 · AQI 28", "rgba(16,185,129,0.24)"],
-      snow: ["哈尔滨市 道里区 · 初雪 -9°C", "今日 16:08 日落 · 注意防滑", "空气良 · AQI 62", "rgba(14,165,233,0.28)"],
-      sunset: ["北京市 海淀区 · 黄金日落 6°C", "刚刚日落 · 17:04", "空气优 · AQI 41", "rgba(16,185,129,0.24)"],
+      clear:  { loc: "哈尔滨市 · 南岗区", temp: "-16°", cond: "晴夜", sub: "距日出还有 28 分钟 · 体感偏冷，注意保暖", aqi: "空气优 · AQI 36" },
+      rain:   { loc: "杭州市 · 西湖区",   temp: "14°",  cond: "细雨", sub: "2 小时后降雨概率较高 · 出门记得带伞",   aqi: "空气优 · AQI 28" },
+      snow:   { loc: "哈尔滨市 · 道里区", temp: "-9°",  cond: "初雪", sub: "今日 16:08 日落 · 路面湿滑注意慢行",     aqi: "空气良 · AQI 62" },
+      sunset: { loc: "北京市 · 海淀区",   temp: "6°",   cond: "日落", sub: "刚刚日落 · 17:04 · 晚霞正好",           aqi: "空气优 · AQI 41" },
     };
     let wxIdx = 0, wxMode = "clear", particles = [];
     function resizeWx() {
-      wxCanvas.width = wxStage.clientWidth || 500; wxCanvas.height = wxStage.clientHeight || 320;
-      particles = Array.from({ length: 48 }, () => ({ x: Math.random() * wxCanvas.width, y: Math.random() * wxCanvas.height, r: 1.2 + Math.random() * 2.2, s: 0.6 + Math.random() * 2.2 }));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = wxStage.clientWidth || 500, h = wxStage.clientHeight || 332;
+      wxCanvas.width = Math.round(w * dpr);
+      wxCanvas.height = Math.round(h * dpr);
+      wxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      wxCanvas._w = w; wxCanvas._h = h;
+      particles = Array.from({ length: 58 }, (_, i) => ({
+        x: Math.random() * w, y: Math.random() * h,
+        z: i % 3 === 0 ? 1.45 : (i % 3 === 1 ? 1.0 : 0.65),
+        r: 0.9 + Math.random() * 2.0,
+        phase: Math.random() * Math.PI * 2,
+      }));
     }
-    resizeWx(); window.addEventListener("resize", resizeWx);
+    resizeWx(); window.addEventListener("resize", resizeWx, { passive: true });
     const wxTags = document.querySelectorAll("#wxTags .wx-tag");
+    const wxCenterEl = document.getElementById("wxCenter");
     setInterval(() => {
-      wxIdx = (wxIdx + 1) % wxModes.length; wxMode = wxModes[wxIdx];
+      wxIdx = (wxIdx + 1) % wxModes.length;
+      wxMode = wxModes[wxIdx];
+      const info = wxMeta[wxMode];
       wxStage.className = "weather-stage " + (wxMode === "clear" ? "" : wxMode);
-      document.getElementById("wxTitle").textContent = wxMeta[wxMode][0];
-      document.getElementById("wxSun").textContent = wxMeta[wxMode][1];
-      document.getElementById("wxAqi").textContent = wxMeta[wxMode][2];
-      document.getElementById("wxAqi").style.background = wxMeta[wxMode][3];
-      wxTags.forEach((t, i) => t.classList.toggle("active", i === wxIdx));
-    }, 4500);
-    function drawWx() {
-      wxCtx.clearRect(0, 0, wxCanvas.width, wxCanvas.height);
+      wxCenterEl.classList.add("wx-swap");
+      setTimeout(() => {
+        document.getElementById("wxLoc").textContent = info.loc;
+        document.getElementById("wxTemp").textContent = info.temp;
+        document.getElementById("wxCond").textContent = info.cond;
+        document.getElementById("wxSun").textContent = info.sub;
+        document.getElementById("wxAqi").textContent = info.aqi;
+        wxCenterEl.classList.remove("wx-swap");
+      }, 220);
+      wxTags.forEach((t, i) => {
+        t.classList.remove("active");
+        if (i === wxIdx) { void t.offsetWidth; t.classList.add("active"); }
+      });
+    }, 4800);
+
+    function drawWx(nowMs) {
+      const w = wxCanvas._w || 500, h = wxCanvas._h || 332;
+      wxCtx.clearRect(0, 0, w, h);
+      const t = (nowMs || 0) * 0.001;
+
+      // 背景天体与柔和大气光晕
+      if (wxMode === "clear") {
+        const mx = w * 0.80, my = h * 0.28;
+        const mg = wxCtx.createRadialGradient(mx, my, 8, mx, my, 92);
+        mg.addColorStop(0, "rgba(224,242,254,0.30)");
+        mg.addColorStop(0.5, "rgba(186,230,253,0.08)");
+        mg.addColorStop(1, "rgba(186,230,253,0)");
+        wxCtx.fillStyle = mg;
+        wxCtx.beginPath(); wxCtx.arc(mx, my, 92, 0, Math.PI * 2); wxCtx.fill();
+        wxCtx.fillStyle = "rgba(241,245,249,0.88)";
+        wxCtx.beginPath(); wxCtx.arc(mx, my, 18, 0, Math.PI * 2); wxCtx.fill();
+        wxCtx.fillStyle = "#10203a";
+        wxCtx.beginPath(); wxCtx.arc(mx + 6.5, my - 4.5, 16.5, 0, Math.PI * 2); wxCtx.fill();
+      } else if (wxMode === "sunset") {
+        const sx = w * 0.78, sy = h * 0.78;
+        const sg = wxCtx.createRadialGradient(sx, sy, 12, sx, sy, 190);
+        sg.addColorStop(0, "rgba(253,230,138,0.48)");
+        sg.addColorStop(0.45, "rgba(251,146,60,0.22)");
+        sg.addColorStop(1, "rgba(251,146,60,0)");
+        wxCtx.fillStyle = sg;
+        wxCtx.beginPath(); wxCtx.arc(sx, sy, 190, 0, Math.PI * 2); wxCtx.fill();
+      } else if (wxMode === "rain") {
+        const rg = wxCtx.createLinearGradient(0, h * 0.62, 0, h);
+        rg.addColorStop(0, "rgba(148,163,184,0)");
+        rg.addColorStop(1, "rgba(186,230,253,0.14)");
+        wxCtx.fillStyle = rg;
+        wxCtx.fillRect(0, h * 0.62, w, h * 0.38);
+      }
+
+      // 双景深动态粒子
       for (const p of particles) {
-        if (wxMode === "rain") { wxCtx.strokeStyle = "rgba(186,230,253,0.55)"; wxCtx.lineWidth = 1.2; wxCtx.beginPath(); wxCtx.moveTo(p.x, p.y); wxCtx.lineTo(p.x - 4, p.y + 15); wxCtx.stroke(); p.y += p.s * 4.0; p.x -= 1.0; }
-        else if (wxMode === "snow") { wxCtx.fillStyle = "rgba(255,255,255,0.80)"; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2); wxCtx.fill(); p.y += p.s * 0.78; p.x += Math.sin(p.y * 0.03) * 0.5; }
-        else if (wxMode === "clear") { wxCtx.fillStyle = `rgba(255,255,255,${0.25 + 0.45 * Math.abs(Math.sin(Date.now() * 0.001 + p.x))})`; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r * 0.65, 0, Math.PI * 2); wxCtx.fill(); }
-        else { wxCtx.fillStyle = "rgba(254,240,138,0.30)"; wxCtx.beginPath(); wxCtx.arc(p.x, p.y, p.r * 0.95, 0, Math.PI * 2); wxCtx.fill(); p.y -= 0.25; }
-        if (p.y > wxCanvas.height + 16) { p.y = -12; p.x = Math.random() * wxCanvas.width; }
-        if (p.y < -16) { p.y = wxCanvas.height + 12; p.x = Math.random() * wxCanvas.width; }
-        if (p.x < -16) p.x = wxCanvas.width + 12;
+        if (wxMode === "rain") {
+          wxCtx.strokeStyle = `rgba(224,242,254,${(0.18 + p.z * 0.24).toFixed(2)})`;
+          wxCtx.lineWidth = 0.75 * p.z;
+          wxCtx.beginPath();
+          wxCtx.moveTo(p.x, p.y);
+          wxCtx.lineTo(p.x - 4.5 * p.z, p.y + 15 * p.z);
+          wxCtx.stroke();
+          p.y += 5.4 * p.z;
+          p.x -= 1.5 * p.z;
+        } else if (wxMode === "snow") {
+          wxCtx.fillStyle = `rgba(255,255,255,${(0.32 + p.z * 0.34).toFixed(2)})`;
+          wxCtx.beginPath();
+          wxCtx.arc(p.x, p.y, p.r * p.z * 0.9, 0, Math.PI * 2);
+          wxCtx.fill();
+          p.y += 0.95 * p.z;
+          p.x += Math.sin(t * 0.9 + p.phase) * 0.42 * p.z;
+        } else if (wxMode === "clear") {
+          const twinkle = 0.18 + 0.62 * Math.pow(0.5 + 0.5 * Math.sin(t * 1.4 + p.phase), 2);
+          wxCtx.fillStyle = `rgba(241,245,249,${twinkle.toFixed(2)})`;
+          wxCtx.beginPath();
+          wxCtx.arc(p.x, p.y, p.r * 0.52 * p.z, 0, Math.PI * 2);
+          wxCtx.fill();
+        } else {
+          wxCtx.fillStyle = `rgba(254,243,199,${(0.12 + 0.18 * (0.5 + 0.5 * Math.sin(t + p.phase))).toFixed(2)})`;
+          wxCtx.beginPath();
+          wxCtx.arc(p.x, p.y, p.r * 0.8 * p.z, 0, Math.PI * 2);
+          wxCtx.fill();
+          p.y -= 0.22 * p.z;
+          p.x += Math.sin(t * 0.6 + p.phase) * 0.18;
+        }
+        if (p.y > h + 18) { p.y = -14; p.x = Math.random() * w; }
+        if (p.y < -18) { p.y = h + 14; p.x = Math.random() * w; }
+        if (p.x < -18) p.x = w + 14;
       }
       requestAnimationFrame(drawWx);
     }
-    drawWx();
+    requestAnimationFrame(drawWx);
 
     // 8. 60fps 天文台番茄钟双表盘（日间 + 全屏黑夜）
     const dayCvs = document.getElementById("zenDayCanvas"), nightCvs = document.getElementById("zenNightCanvas");
@@ -1172,18 +1651,220 @@
     }
 
     const total = 25 * 60, t0 = Date.now();
+    const zenDayTimeEl = document.getElementById("zenDayTime");
+    const zenNightTimeEl = document.getElementById("zenNightTime");
+    let lastZenMmss = "";
     function raf(now) {
       const elapsed = ((Date.now() - t0) / 1000) % total;
       const remain = total - elapsed, s = Math.max(0, Math.ceil(remain));
       const mmss = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
-      document.getElementById("zenDayTime").textContent = mmss;
-      document.getElementById("zenNightTime").textContent = mmss;
+      if (mmss !== lastZenMmss) {
+        lastZenMmss = mmss;
+        zenDayTimeEl.textContent = mmss;
+        zenNightTimeEl.textContent = mmss;
+      }
       const p = 0.5 - 0.5 * Math.cos((now / 2200) * Math.PI * 2);
       drawDial(dayCvs, 204, false, remain / total, (elapsed % 60) * 6, p);
       drawDial(nightCvs, 204, true, remain / total, (elapsed % 60) * 6, p);
       requestAnimationFrame(raf);
     }
     requestAnimationFrame(raf);
+
+    // 9. 磁吸按钮（Magnetic Buttons）
+    if (!reduceMotion && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      document.querySelectorAll(".btn-hero, .btn-primary-sm, .theme-btn").forEach((btn) => {
+        btn.addEventListener("pointermove", (e) => {
+          const r = btn.getBoundingClientRect();
+          const dx = (e.clientX - (r.left + r.width / 2)) * 0.22;
+          const dy = (e.clientY - (r.top + r.height / 2)) * 0.26;
+          btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+        }, { passive: true });
+        btn.addEventListener("pointerleave", () => {
+          btn.style.transform = "";
+        }, { passive: true });
+      });
+
+      // 10. 双层精密跟随光标（中心微点 + 阻尼外环）+ 点击同心涟漪微光
+      const cursorEl = document.getElementById("softCursor");
+      const dotEl = document.getElementById("cursorDot");
+      if (cursorEl && dotEl) {
+        let cx = -100, cy = -100, tx = -100, ty = -100, shown = false;
+        window.addEventListener("pointermove", (e) => {
+          tx = e.clientX;
+          ty = e.clientY;
+          if (!shown) {
+            shown = true; cx = tx; cy = ty;
+            cursorEl.classList.add("visible");
+            dotEl.classList.add("visible");
+          }
+          dotEl.style.transform = `translate3d(${(tx - 2.5).toFixed(1)}px, ${(ty - 2.5).toFixed(1)}px, 0)`;
+          const hitBtn = e.target && e.target.closest ? e.target.closest("a, button") : null;
+          const hitCard = !hitBtn && e.target && e.target.closest
+            ? e.target.closest(".phone-frame, .zen-card, .inbox-stage, .music-stage, .weather-stage")
+            : null;
+          cursorEl.classList.toggle("hover", Boolean(hitBtn));
+          cursorEl.classList.toggle("card-hover", Boolean(hitCard));
+          dotEl.classList.toggle("hover", Boolean(hitBtn));
+        }, { passive: true });
+        document.addEventListener("pointerleave", () => {
+          shown = false;
+          cursorEl.classList.remove("visible");
+          dotEl.classList.remove("visible");
+        }, { passive: true });
+        window.addEventListener("pointerdown", (e) => {
+          cursorEl.classList.add("down");
+          // 在点击位置生成两圈极细同心扩散环 + 6 道放射微光
+          const burst = document.createElement("div");
+          burst.className = "click-burst";
+          burst.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+          burst.innerHTML = `<span class="click-ring"></span><span class="click-ring r2"></span>` +
+            [0, 60, 120, 180, 240, 300]
+              .map((deg) => `<span class="click-spark" style="--ang:${deg + Math.round((Math.random() - 0.5) * 14)}deg"></span>`)
+              .join("");
+          document.body.appendChild(burst);
+          setTimeout(() => burst.remove(), 860);
+        }, { passive: true });
+        window.addEventListener("pointerup", () => {
+          cursorEl.classList.remove("down");
+        }, { passive: true });
+        (function cursorLoop() {
+          cx += (tx - cx) * 0.16;
+          cy += (ty - cy) * 0.16;
+          cursorEl.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          requestAnimationFrame(cursorLoop);
+        })();
+      }
+
+      // 11. 丝滑滚动阻尼（显式使用 behavior: "instant"，彻底避免与 CSS scroll-behavior: smooth 冲突卡顿）
+      let smoothTarget = window.scrollY;
+      let smoothCurrent = window.scrollY;
+      let smoothActive = false;
+      function smoothWheelTick() {
+        smoothCurrent += (smoothTarget - smoothCurrent) * 0.12;
+        if (Math.abs(smoothTarget - smoothCurrent) < 0.6) {
+          window.scrollTo({ top: smoothTarget, behavior: "instant" });
+          smoothActive = false;
+          return;
+        }
+        window.scrollTo({ top: smoothCurrent, behavior: "instant" });
+        requestAnimationFrame(smoothWheelTick);
+      }
+      window.addEventListener("wheel", (e) => {
+        if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+        if (!smoothActive) {
+          smoothCurrent = window.scrollY;
+          smoothTarget = window.scrollY;
+        }
+        smoothTarget = Math.max(0, Math.min(maxScroll, smoothTarget + e.deltaY * 0.9));
+        e.preventDefault();
+        if (!smoothActive) {
+          smoothActive = true;
+          requestAnimationFrame(smoothWheelTick);
+        }
+      }, { passive: false });
+      window.addEventListener("keydown", () => { smoothActive = false; }, { passive: true });
+      document.querySelectorAll('a[href^="#"]').forEach((a) => {
+        a.addEventListener("click", () => { smoothActive = false; }, { passive: true });
+      });
+    }
+
+    // 12. 四个隐藏小彩蛋（平时完全隐形，不打扰正常浏览）
+    const eggToast = document.createElement("div");
+    eggToast.className = "egg-toast";
+    document.body.appendChild(eggToast);
+    let eggToastTimer = null;
+    function showEggToast(text) {
+      eggToast.textContent = text;
+      eggToast.classList.add("show");
+      clearTimeout(eggToastTimer);
+      eggToastTimer = setTimeout(() => eggToast.classList.remove("show"), 3200);
+    }
+
+    // 彩蛋 1：连点左上角 Logo 5 次 -> 柔和彩带雨
+    const brandLink = document.getElementById("brandLogoLink");
+    if (brandLink) {
+      let logoClicks = 0, logoResetTimer = null;
+      const palette = ["#93c5fd", "#7dd3fc", "#a7f3d0", "#fde68a", "#fbcfe8", "#cbd5e1"];
+      brandLink.addEventListener("click", (e) => {
+        logoClicks++;
+        clearTimeout(logoResetTimer);
+        logoResetTimer = setTimeout(() => { logoClicks = 0; }, 1600);
+        if (logoClicks >= 5) {
+          e.preventDefault();
+          logoClicks = 0;
+          showEggToast("被你发现啦 · 愿你和重要的人天天开心");
+          for (let i = 0; i < 42; i++) {
+            const piece = document.createElement("span");
+            piece.className = "egg-confetti";
+            piece.style.left = `${(Math.random() * 100).toFixed(1)}vw`;
+            piece.style.background = palette[i % palette.length];
+            piece.style.setProperty("--dx", `${Math.round((Math.random() - 0.5) * 180)}px`);
+            piece.style.setProperty("--rot", `${Math.round(280 + Math.random() * 520)}deg`);
+            piece.style.setProperty("--dur", `${(2.2 + Math.random() * 1.4).toFixed(2)}s`);
+            document.body.appendChild(piece);
+            setTimeout(() => piece.remove(), 3800);
+          }
+        }
+      });
+    }
+
+    // 彩蛋 2：键盘悄悄敲下 "aegis" 或 "love" -> 温柔流星划过 + 随机暖心小签
+    const eggNotes = [
+      "今天辛苦啦，记得喝口温水",
+      "别急，慢慢来也会很厉害",
+      "你一直都在被温柔地惦记着",
+      "忙完这阵，奖励自己休息一下吧",
+    ];
+    let keyBuffer = "";
+    window.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+      keyBuffer = (keyBuffer + e.key.toLowerCase()).slice(-8);
+      if (keyBuffer.endsWith("aegis") || keyBuffer.endsWith("love")) {
+        keyBuffer = "";
+        showEggToast(eggNotes[Math.floor(Math.random() * eggNotes.length)]);
+        for (let i = 0; i < 5; i++) {
+          const m = document.createElement("span");
+          m.className = "egg-meteor";
+          m.style.setProperty("--sx", `${Math.round(Math.random() * 58)}vw`);
+          m.style.setProperty("--sy", `${Math.round(6 + Math.random() * 34)}vh`);
+          m.style.setProperty("--delay", `${(i * 0.22).toFixed(2)}s`);
+          document.body.appendChild(m);
+          setTimeout(() => m.remove(), 2200);
+        }
+      }
+    });
+
+    // 彩蛋 3：点击「日常待办」手机里的 62% 圆环 -> 瞬间补满 100%
+    const eggTodoRing = document.getElementById("eggTodoRing");
+    if (eggTodoRing) {
+      let eggFull = false;
+      eggTodoRing.addEventListener("click", () => {
+        eggFull = !eggFull;
+        const arc = document.getElementById("todoPctArc");
+        const pct = document.getElementById("eggTodoPct");
+        const sub = document.getElementById("eggTodoSub");
+        if (arc && pct && sub) {
+          arc.setAttribute("stroke-dashoffset", eggFull ? "0" : "47.7");
+          pct.textContent = eggFull ? "100%" : "62%";
+          sub.textContent = eggFull ? "已完成 8 / 8 项" : "已完成 5 / 8 项";
+        }
+        if (eggFull) showEggToast("今天已经很棒啦，剩下的交给明天吧");
+      });
+    }
+
+    // 彩蛋 4：随真实时间悄悄变化的页脚问候
+    const finaleFooter = document.getElementById("finaleFooter");
+    if (finaleFooter) {
+      const hr = new Date().getHours();
+      if (hr >= 5 && hr < 11) {
+        finaleFooter.textContent = "早上好 · 愿今天顺顺利利";
+      } else if (hr >= 23 || hr < 5) {
+        finaleFooter.textContent = "夜深啦，早点休息 · 晚安";
+      } else {
+        finaleFooter.textContent = "Aegis · 落笔小记 · 陪你记好每一天";
+      }
+    }
   </script>
 </body>
 </html>
